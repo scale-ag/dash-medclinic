@@ -311,7 +311,7 @@ function renderSidebar() {
   );
   const b = app.config.build || {};
   put(nav, h('a', {href:'#v=google', class:'nav-item' + (state.view === 'google' ? ' active' : ''),
-    onClick(e) {e.preventDefault(); state.view='google'; setNav(false); update();}}, 'Google Ads'));
+    onClick(e) {e.preventDefault(); state.view='google'; setNav(false); update();}}, h('span', { class: 'ic', 'aria-hidden': 'true' }, '◆'), 'Google Ads'));
   $('buildFoot').textContent = b.built_at ? `Build ${formatDateTimeBR(b.built_at)}${b.commit ? ` · ${b.commit.slice(0, 7)}` : ''}` : '';
 }
 
@@ -753,7 +753,6 @@ function renderOverview(main, view, range) {
   coverageNotices(range).forEach((n) => main.append(n));
   const rows = filterRows(app.model.rows, filters(range));
   const rec = reconciliation(app.model, rows, range);
-  if (!entityFilterActive()) put(main,combinedSpend(app.google,range,rows,spendOf));
   const total = sumRows(rows);
   const cat = rec.byCategory;
   const all = deriveMetrics(total, { taxEnabled: state.tax, taxFactor: app.taxFactor });
@@ -779,18 +778,18 @@ function renderOverview(main, view, range) {
     h(
       'div',
       { class: 'funnel' },
-      step({ label: `${spendLabel()} — total`, value: fmtBRL(all.spend), tone: 'hl-gasto', secs: [state.tax ? ['Bruto Meta', fmtBRL(all.spend_gross)] : ['c/ imposto est.', fmtBRL(all.spend_gross * app.taxFactor)]], extra: scope }),
-      step({ label: 'Impressões (todas as campanhas)', value: fmtInt(all.impressions), secs: [['CPM', costText(all.cpm, 'não calculável: 0 impressões')]] }),
-      step({ label: 'Cliques no link (todas as campanhas)', value: fmtInt(all.link_clicks), secs: [['CTR', fmtPct(all.ctr)], ['CPC', costText(all.cpc, 'não calculável: 0 cliques')]] }),
+      step({ label: 'Gasto total', value: fmtBRL(all.spend), tone: 'hl-gasto', secs: [state.tax ? ['Bruto Meta', fmtBRL(all.spend_gross)] : ['c/ imposto est.', fmtBRL(all.spend_gross * app.taxFactor)]], extra: scope }),
+      step({ label: 'Impressões', value: fmtInt(all.impressions), secs: [['CPM', costText(all.cpm, 'não calculável: 0 impressões')]] }),
+      step({ label: 'Cliques no link', value: fmtInt(all.link_clicks), secs: [['CTR', fmtPct(all.ctr)], ['CPC', costText(all.cpc, 'não calculável: 0 cliques')]] }),
       step({
-        label: 'Conversas iniciadas · WhatsApp',
+        label: 'Conversas no WhatsApp',
         value: fmtInt(cat.whatsapp.conversations),
         sub: `Dra. Taísa ${fmtInt(convBy('taisa'))} · Dr. Ailton ${fmtInt(convBy('ailton'))} — conversas atribuídas aos anúncios no período`,
         tone: 'hl-conv',
         secs: [['Custo/conversa', costText(wa.cost_per_result, 'não calculável: 0 conversas'), 'investimento WhatsApp conciliado ÷ conversas']],
       }),
       step({
-        label: 'Seguidores · campanhas exclusivas',
+        label: 'Seguidores ganhos',
         value: fmtInt(cat.seguidores.follows),
         sub: { com_veiculacao: 'Seguidores atribuídos aos anúncios no período', identificada_sem_veiculacao: 'Campanhas identificadas, sem veiculação no período', sem_campanha: 'Nenhuma campanha de seguidores identificada' }[fStatus],
         tone: 'hl-seg',
@@ -829,12 +828,11 @@ function renderOverview(main, view, range) {
   const count = (key, label, getter) => ({ key, label, num: true, sortValue: (p) => (p.covered ? getter(p) : null), heat: 'conv', heatValue: (p) => (p.covered ? getter(p) : null), cell: (p) => cov(p, () => fmtInt(getter(p))) });
   const columns = [
     { key: 'date', label: 'Dia', sortValue: (p) => p.date, cell: dayCell },
-    money('total', 'Invest. total', (p) => p.totals.spend_cents, 'gasto'),
-    money('wa', 'Invest. WhatsApp', (p) => waCents(p.date), 'gasto'),
+    money('total', 'Gasto total', (p) => p.totals.spend_cents, 'gasto'),
+    money('wa', 'Gasto WhatsApp', (p) => waCents(p.date), 'gasto'),
     count('conv_t', 'Conv. Taísa', (p) => bucketOf(p.date, 'wa_taisa').conversations),
     count('conv_a', 'Conv. Ailton', (p) => bucketOf(p.date, 'wa_ailton').conversations),
-    count('conv', 'Conversas', (p) => waConv(p.date)),
-    { key: 'cpl', label: 'Custo/conversa', num: true, sortValue: (p) => (p.covered ? ratio(spendOf(waCents(p.date)), waConv(p.date)) : null), cell: (p) => cov(p, () => costText(ratio(spendOf(waCents(p.date)), waConv(p.date)), 'não calculável: 0 conversas')) },
+    { key: 'cpl', label: 'CPL', num: true, sortValue: (p) => (p.covered ? ratio(spendOf(waCents(p.date)), waConv(p.date)) : null), cell: (p) => cov(p, () => costText(ratio(spendOf(waCents(p.date)), waConv(p.date)), 'não calculável: 0 conversas')) },
   ];
   const footer = {
     date: 'Total do período',
@@ -868,6 +866,7 @@ function renderOverview(main, view, range) {
     note: 'Heatmap por coluna (investimento · conversas) · dia mais recente no topo · total ponderado · “sem coleta” = dia não coletado. Investimento diário por categoria (fora da captação, pendente) na conciliação abaixo.',
   });
   put(main, h('div', { class: 'grid funnel-grid' }, leftCard, right));
+  if (!entityFilterActive()) put(main, combinedSpend(app.google, range, rows, spendOf));
 
   // Comparativo por médico (denominadores próprios).
   const doctorRows = Object.entries(map.doctors).map(([id, d]) => {
@@ -904,14 +903,14 @@ function renderOverview(main, view, range) {
       className: 'dt-compare',
       columns: [
         { key: 'label', label: 'Médico', cell: (r) => r.label },
-        { key: 'wa_spend', label: 'Invest. WhatsApp', num: true, cell: (r) => fmtBRL(r.wa_spend) },
+        { key: 'wa_spend', label: 'Gasto WhatsApp', num: true, cell: (r) => fmtBRL(r.wa_spend) },
         { key: 'wa_conv', label: 'Conversas', num: true, cell: (r) => fmtInt(r.wa_conv) },
-        { key: 'cpl', label: 'Custo por conversa', num: true, cell: (r) => costText(r.cpl, 'não calculável: 0 conversas') },
-        { key: 'sg_spend', label: 'Invest. Seguidores', num: true, cell: (r) => noFollow(r, () => fmtBRL(r.sg_spend)) },
+        { key: 'cpl', label: 'CPL', num: true, cell: (r) => costText(r.cpl, 'não calculável: 0 conversas') },
+        { key: 'sg_spend', label: 'Gasto seguidores', num: true, cell: (r) => noFollow(r, () => fmtBRL(r.sg_spend)) },
         { key: 'sg_fol', label: 'Seguidores', num: true, cell: (r) => noFollow(r, () => fmtInt(r.sg_fol)) },
-        { key: 'cps', label: 'Custo por seguidor', num: true, cell: (r) => noFollow(r, () => costText(r.cps, 'não calculável: 0 seguidores')) },
+        { key: 'cps', label: 'CPS', num: true, cell: (r) => noFollow(r, () => costText(r.cps, 'não calculável: 0 seguidores')) },
         { key: 'excl', label: 'Fora da captação', num: true, cell: (r) => fmtBRL(r.excl) },
-        { key: 'nc', label: 'Destino não conciliado', num: true, cell: (r) => fmtBRL(r.nc) },
+        { key: 'nc', label: 'Não conciliado', num: true, cell: (r) => fmtBRL(r.nc) },
       ],
     }),
   );

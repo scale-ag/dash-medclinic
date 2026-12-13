@@ -493,7 +493,7 @@ body.is-loading .page-content {
   color: var(--muted);
   font-weight: 600;
   min-width: 0;
-  flex: 0 1 220px;
+  flex: 0 1 200px;
 }
 .subbar .field .select {
   flex: 1 1 auto;
@@ -505,7 +505,8 @@ body.is-loading .page-content {
 .range-text {
   font-size: 12px;
   color: var(--muted);
-  margin-left: auto;
+  margin: 0 0 0 auto;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1383,3 +1384,25 @@ table.tree th.tree-name {
   .topbar .btn {padding-inline:8px}
   .topbar .updated {font-size:10.5px}
 }
+
+/* Ajustes de layout (visão geral / Google / rodapé lateral) */
+.side-foot p { margin: 10px 0 0; }
+.side-foot a { color: rgba(255, 255, 255, 0.7); text-decoration: none; }
+.side-foot a:hover { color: #fff; text-decoration: underline; }
+.tbl-plain table.dt { font-size: 13px; }
+.tbl-plain table.dt th, .tbl-plain table.dt td { padding: 9px 14px; }
+.tbl-plain table.dt tbody th { font-weight: 600; }
+.tbl-plain table.dt tfoot th, .tbl-plain table.dt tfoot td { position: static; }
+.card-flush > .tbl-wrap { border: 0; }
+.dt-daily { font-size: 12px; }
+.dt-daily th, .dt-daily td { padding: 6px 8px; }
+.step .m-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.google-doctors .sec-title { margin-top: 0; }
+.card-flush { padding: 0; overflow: hidden; }
+.card-flush > .note { padding: 8px 16px 12px; margin: 0; }
+@media (max-width: 900px) {
+  .range-text { white-space: normal; }
+}
+/* tabelas da visão geral cabem no painel */
+.dt-daily th, .dt-daily td, .dt-compare th, .dt-compare td { padding: 6px 7px; font-size: 12px; }
+.dt-compare thead th, .dt-daily thead th { font-size: 10.5px; letter-spacing: 0.02em; }
