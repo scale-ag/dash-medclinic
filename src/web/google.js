@@ -69,3 +69,16 @@ export function combinedSpend(data,range,metaRows,metaSpend) {
       table(['Médico','Meta Ads','Google Ads','Total'],body,['Total',fmtBRL(meta),fmtBRL(google),fmtBRL(meta+google)]),
       h('p',{class:'note'},'Meta Ads com o mesmo ajuste de imposto do restante do painel; Google Ads sempre pelo valor gasto.'))];
 }
+
+/** Gasto Google por médico no período (null se fora da cobertura da coleta Google). */
+export function googleSpendByDoctor(data, range) {
+  if (!data || range.empty || range.since < data.since || range.until > data.until) return null;
+  const rows = data.accounts.flatMap(a => a.daily).filter(r => r.segments.date >= range.since && r.segments.date <= range.until);
+  const out = { 'Dr. Ailton': 0, 'Dra. Taísa': 0, other: 0, total: totals(rows).spend };
+  for (const r of rows) {
+    const name = doctors.get(r.campaign.id);
+    const v = Number(r.metrics.costMicros || 0) / 1e6;
+    if (name) out[name] += v; else out.other += v;
+  }
+  return out;
+}

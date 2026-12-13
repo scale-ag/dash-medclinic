@@ -3,7 +3,7 @@
 // se o snapshot não carregar, a página mostra o erro; se for sintético, mostra uma faixa de alerta.
 // Layout no padrão visual dos dashboards da agência Scale (sidebar, topbar, funil + painel combinado).
 import { h, clear, put } from './dom.js';
-import { renderGoogle, combinedSpend } from './google.js';
+import { renderGoogle, googleSpendByDoctor } from './google.js';
 import { renderTimeChart, renderComboChart } from './charts.js';
 import { sortableTable } from './tables.js';
 import { hierarchy, adRanking } from './hierarchy.js';
@@ -89,13 +89,10 @@ function storedTheme() {
   }
 }
 function applyTheme(theme) {
-  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark'; // padrão Scale: escuro
 }
 function currentTheme() {
-  const t = document.documentElement.dataset.theme;
-  if (t) return t;
-  return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
 function toggleTheme() {
   const next = currentTheme() === 'dark' ? 'light' : 'dark';
@@ -239,7 +236,7 @@ function coverageNotices(range) {
   }
   const pd = partialDay();
   if (pd && pd >= range.since && pd <= range.until) {
-    out.push(notice('info', `${formatDateBR(pd)} está incluído e é PARCIAL (coletado em ${formatDateTimeBR(app.snapshot.generated_at)}); os números desse dia ainda vão mudar.`));
+    out.push(notice('warn', pd === today() ? 'Hoje é parcial; os resultados podem mudar.' : `${formatDateBR(pd)} é parcial (coletado em ${formatDateTimeBR(app.snapshot.generated_at)}); os resultados podem mudar.`));
   }
   if (range.clampedFuture) out.push(notice('info', 'O fim do período personalizado foi limitado a hoje (não existem dados futuros).'));
   return out;
@@ -747,8 +744,7 @@ function renderOverview(main, view, range) {
   const map = app.config.campaign_map;
   put(
     main,
-    secTitle('Investimento & captação · evolução diária'),
-    h('p', { class: 'view-intro' }, 'MedClinic Bauru/SP · conversas iniciadas no WhatsApp e seguidores são resultados distintos e nunca são somados.'),
+    secTitle('Funil de tráfego pago (Meta Ads) & evolução diária · Visão geral'),
   );
   coverageNotices(range).forEach((n) => main.append(n));
   const rows = filterRows(app.model.rows, filters(range));
@@ -762,41 +758,27 @@ function renderOverview(main, view, range) {
   const convBy = (d) => rec.byDoctor[d]?.whatsapp?.conversations || 0;
   const fStatus = followersStatus(map, cat.seguidores);
 
-  const scope = h(
-    'dl',
-    { class: 'scope-list' },
-    [
-      ['WhatsApp (conciliado)', cat.whatsapp.spend_cents],
-      ['Seguidores (conciliado)', cat.seguidores.spend_cents],
-      ['Fora da captação (LP/VideoView)', cat.excluido.spend_cents],
-      ['Pendente de conciliação', pendingCents],
-    ].map(([k, c]) => [h('dt', null, k), h('dd', null, fmtBRL(spendOf(c)))]),
-  );
+  const taxNote = state.tax ? `Imposto incluído · Padrão Scale +${fmtDec((app.taxFactor - 1) * 100, 2)}%` : 'Imposto desligado · valores brutos da Meta';
   const leftCard = h(
     'section',
     { class: 'card', 'aria-label': 'Indicadores do período' },
     h(
       'div',
       { class: 'funnel' },
-      step({ label: 'Gasto total', value: fmtBRL(all.spend), tone: 'hl-gasto', secs: [state.tax ? ['Bruto Meta', fmtBRL(all.spend_gross)] : ['c/ imposto est.', fmtBRL(all.spend_gross * app.taxFactor)]], extra: scope }),
-      step({ label: 'Impressões', value: fmtInt(all.impressions), secs: [['CPM', costText(all.cpm, 'não calculável: 0 impressões')]] }),
-      step({ label: 'Cliques no link', value: fmtInt(all.link_clicks), secs: [['CTR', fmtPct(all.ctr)], ['CPC', costText(all.cpc, 'não calculável: 0 cliques')]] }),
-      step({
-        label: 'Conversas no WhatsApp',
-        value: fmtInt(cat.whatsapp.conversations),
-        sub: `Dra. Taísa ${fmtInt(convBy('taisa'))} · Dr. Ailton ${fmtInt(convBy('ailton'))} — conversas atribuídas aos anúncios no período`,
-        tone: 'hl-conv',
-        secs: [['Custo/conversa', costText(wa.cost_per_result, 'não calculável: 0 conversas'), 'investimento WhatsApp conciliado ÷ conversas']],
-      }),
+      step({ label: 'Gasto total', value: fmtBRL(all.spend), tone: 'hl-gasto', secs: [['Impressões', fmtInt(all.impressions)], ['CPM', costText(all.cpm, 'não calculável: 0 impressões')]] }),
+      step({ label: 'Cliques no link', value: fmtInt(all.link_clicks), secs: [['CTR', fmtPct(all.ctr)]] }),
+      step({ label: 'CPC', value: costText(all.cpc, 'não calculável: 0 cliques') }),
+      step({ label: 'Conversas iniciadas no WhatsApp', value: fmtInt(cat.whatsapp.conversations), tone: 'hl-conv', sub: `Dra. Taísa ${fmtInt(convBy('taisa'))} · Dr. Ailton ${fmtInt(convBy('ailton'))}` }),
+      step({ label: 'Custo por conversa iniciada', value: costText(wa.cost_per_result, 'não calculável: 0 conversas'), title: 'Gasto das campanhas de WhatsApp ÷ conversas iniciadas' }),
       step({
         label: 'Seguidores ganhos',
         value: fmtInt(cat.seguidores.follows),
-        sub: { com_veiculacao: 'Seguidores atribuídos aos anúncios no período', identificada_sem_veiculacao: 'Campanhas identificadas, sem veiculação no período', sem_campanha: 'Nenhuma campanha de seguidores identificada' }[fStatus],
         tone: 'hl-seg',
-        secs: [['Custo/seguidor', costText(sg.cost_per_result, 'não calculável: 0 seguidores'), 'investimento de campanhas de seguidores ÷ seguidores']],
+        sub: fStatus === 'com_veiculacao' ? null : fStatus === 'identificada_sem_veiculacao' ? 'Campanhas identificadas, sem veiculação no período' : 'Nenhuma campanha de seguidores identificada',
       }),
+      step({ label: 'Custo por seguidor', value: costText(sg.cost_per_result, 'não calculável: 0 seguidores'), title: 'Gasto das campanhas de seguidores ÷ seguidores ganhos' }),
     ),
-    h('p', { class: 'note' }, 'Custo por conversa usa só o investimento WhatsApp conciliado (sem LP, VideoView, seguidores ou pendências). Conversas e seguidores nunca são somados.'),
+    h('p', { class: 'note' }, taxNote, h('br'), 'Fuso dos dias: America/Sao_Paulo'),
   );
 
   const byDay = new Map();
@@ -826,26 +808,31 @@ function renderOverview(main, view, range) {
   const cov = (p, fn) => (p.covered ? fn() : h('span', { class: 'na' }, 'sem coleta'));
   const money = (key, label, getter, heat) => ({ key, label, num: true, sortValue: (p) => (p.covered ? getter(p) : null), heat, heatValue: heat ? (p) => (p.covered ? getter(p) : null) : undefined, cell: (p) => cov(p, () => fmtBRL(spendOf(getter(p)))) });
   const count = (key, label, getter) => ({ key, label, num: true, sortValue: (p) => (p.covered ? getter(p) : null), heat: 'conv', heatValue: (p) => (p.covered ? getter(p) : null), cell: (p) => cov(p, () => fmtInt(getter(p))) });
+  const dm = (p) => deriveMetrics(p.totals, { taxEnabled: state.tax, taxFactor: app.taxFactor });
+  const waCost = (p) => ratio(spendOf(waCents(p.date)), waConv(p.date));
   const columns = [
-    { key: 'date', label: 'Dia', sortValue: (p) => p.date, cell: dayCell },
-    money('total', 'Gasto total', (p) => p.totals.spend_cents, 'gasto'),
-    money('wa', 'Gasto WhatsApp', (p) => waCents(p.date), 'gasto'),
-    count('conv_t', 'Conv. Taísa', (p) => bucketOf(p.date, 'wa_taisa').conversations),
-    count('conv_a', 'Conv. Ailton', (p) => bucketOf(p.date, 'wa_ailton').conversations),
-    { key: 'cpl', label: 'CPL', num: true, sortValue: (p) => (p.covered ? ratio(spendOf(waCents(p.date)), waConv(p.date)) : null), cell: (p) => cov(p, () => costText(ratio(spendOf(waCents(p.date)), waConv(p.date)), 'não calculável: 0 conversas')) },
+    { key: 'date', label: 'Data', sortValue: (p) => p.date, cell: (p) => h('span', null, `${formatDateBR(p.date)} · ${weekdayBR(p.date)}${p.partial ? ' *' : ''}`) },
+    money('total', 'Gasto', (p) => p.totals.spend_cents, 'gasto'),
+    count('conv', 'Conversas', (p) => waConv(p.date)),
+    { key: 'cpl', label: 'Custo / conversa', num: true, sortValue: (p) => (p.covered ? waCost(p) : null), cell: (p) => cov(p, () => costText(waCost(p), 'não calculável: 0 conversas')) },
+    { key: 'clicks', label: 'Cliques no link', num: true, sortValue: (p) => (p.covered ? p.totals.link_clicks : null), cell: (p) => cov(p, () => fmtInt(p.totals.link_clicks)) },
+    { key: 'cpc', label: 'CPC', num: true, sortValue: (p) => (p.covered ? dm(p).cpc : null), cell: (p) => cov(p, () => costText(dm(p).cpc, 'não calculável: 0 cliques')) },
+    { key: 'impr', label: 'Impressões', num: true, sortValue: (p) => (p.covered ? p.totals.impressions : null), cell: (p) => cov(p, () => fmtInt(p.totals.impressions)) },
+    { key: 'ctr', label: 'CTR', num: true, sortValue: (p) => (p.covered ? dm(p).ctr : null), cell: (p) => cov(p, () => fmtPct(dm(p).ctr)) },
   ];
   const footer = {
-    date: 'Total do período',
+    date: 'Total do recorte',
     total: fmtBRL(all.spend),
-    wa: fmtBRL(wa.spend),
-    conv_t: fmtInt(convBy('taisa')),
-    conv_a: fmtInt(convBy('ailton')),
     conv: fmtInt(cat.whatsapp.conversations),
     cpl: costText(wa.cost_per_result, 'não calculável'),
+    clicks: fmtInt(all.link_clicks),
+    cpc: costText(all.cpc, 'não calculável'),
+    impr: fmtInt(all.impressions),
+    ctr: fmtPct(all.ctr),
   };
   const right = comboPanel({
     title: 'Evolução diária',
-    hint: 'Conversas WhatsApp por médico (barras empilhadas, eixo esquerdo) · Investimento total de todas as campanhas (linha vermelha) · Custo por conversa = investimento WhatsApp ÷ conversas (linha clara) — R$ no eixo direito',
+    hint: 'Conversas iniciadas no WhatsApp por médico (barras) · Gasto total (linha vermelha) · Custo por conversa (linha) — R$ no eixo direito',
     chart: {
       points: chartPts,
       bars: [
@@ -853,8 +840,8 @@ function renderOverview(main, view, range) {
         { key: 'ailton', label: 'Conversas · Dr. Ailton', color: '--chart-conv-2' },
       ],
       lines: [
-        { key: 'spend', label: `${spendLabel()} total`, color: '--chart-gasto' },
-        { key: 'cost', label: 'Custo por conversa (só WhatsApp)', color: '--chart-cost' },
+        { key: 'spend', label: 'Gasto total', color: '--chart-gasto' },
+        { key: 'cost', label: 'Custo por conversa', color: '--chart-cost' },
       ],
       countFormat: fmtInt,
       moneyFormat: fmtBRL,
@@ -863,56 +850,56 @@ function renderOverview(main, view, range) {
       countTitle: 'Conversas',
     },
     table: dailyTable('Tabela diária geral', columns, points, footer),
-    note: 'Heatmap por coluna (investimento · conversas) · dia mais recente no topo · total ponderado · “sem coleta” = dia não coletado. Investimento diário por categoria (fora da captação, pendente) na conciliação abaixo.',
+    note: 'Heatmap por coluna (Gasto · Conversas) · último dia no topo · * dia parcial. Custo por conversa = gasto das campanhas de WhatsApp ÷ conversas iniciadas. “—” = sem denominador ou sem coleta. Valores em R$.',
   });
   put(main, h('div', { class: 'grid funnel-grid' }, leftCard, right));
-  if (!entityFilterActive()) put(main, combinedSpend(app.google, range, rows, spendOf));
 
-  // Comparativo por médico (denominadores próprios).
+  // Resultado por médico: gasto Meta + Google e resultados com o denominador de cada funil.
+  const google = entityFilterActive() ? null : googleSpendByDoctor(app.google, range);
   const doctorRows = Object.entries(map.doctors).map(([id, d]) => {
     const by = rec.byDoctor[id] || {};
     const waT = by.whatsapp || emptyTotals();
     const sgT = by.seguidores || emptyTotals();
-    const mw = deriveMetrics(waT, { taxEnabled: state.tax, taxFactor: app.taxFactor, result: 'conversations' });
-    const ms = deriveMetrics(sgT, { taxEnabled: state.tax, taxFactor: app.taxFactor, result: 'follows' });
-    const hasFollowers = mappedCampaignsFor(map, { kind: 'funnel', doctor: id, category: 'seguidores' }).length > 0;
+    const metaCents = Object.values(by).reduce((acc, t) => acc + t.spend_cents, 0);
+    const g = google ? google[d.label] || 0 : null;
     return {
-      id,
       label: d.label,
-      wa_spend: mw.spend,
-      wa_conv: waT.conversations,
-      cpl: mw.cost_per_result,
-      sg_spend: hasFollowers ? ms.spend : null,
-      sg_fol: hasFollowers ? sgT.follows : null,
-      cps: hasFollowers ? ms.cost_per_result : null,
-      hasFollowers,
-      excl: spendOf((by.excluido || emptyTotals()).spend_cents),
-      nc: spendOf((by.nao_conciliado || emptyTotals()).spend_cents),
+      meta: spendOf(metaCents),
+      google: g,
+      total: g === null ? null : spendOf(metaCents) + g,
+      conv: waT.conversations,
+      cpl: ratio(spendOf(waT.spend_cents), waT.conversations),
+      fol: sgT.follows,
+      cps: ratio(spendOf(sgT.spend_cents), sgT.follows),
     };
   });
-  const noFollow = (r, fn) => (r.hasFollowers ? fn() : h('span', { class: 'na', title: 'Nenhuma campanha de seguidores identificada' }, 'sem campanha'));
+  const googleNote = google === null ? (entityFilterActive() ? ' Google Ads fica fora quando há filtro de campanha/conjunto/anúncio da Meta.' : ' Google Ads indisponível para este período.') : google.other > 0 ? ` Google Ads sem médico identificado: ${fmtBRL(google.other)}.` : '';
+  const gCell = (v) => (v === null ? h('span', { class: 'na', title: 'Sem dados do Google Ads para este recorte' }, DASH) : fmtBRL(v));
   put(
     main,
-    secTitle('Comparativo por médico'),
-    h('p', { class: 'view-intro' }, 'Cada custo usa o próprio denominador: custo por conversa = investimento WhatsApp ÷ conversas WhatsApp; custo por seguidor = investimento de campanhas de seguidores ÷ seguidores dessas campanhas.'),
-    sortableTable({
-      caption: 'Comparativo por médico',
-      sort: { key: 'label', dir: 'asc' },
-      onSort: () => {},
-      items: doctorRows,
-      className: 'dt-compare',
-      columns: [
-        { key: 'label', label: 'Médico', cell: (r) => r.label },
-        { key: 'wa_spend', label: 'Gasto WhatsApp', num: true, cell: (r) => fmtBRL(r.wa_spend) },
-        { key: 'wa_conv', label: 'Conversas', num: true, cell: (r) => fmtInt(r.wa_conv) },
-        { key: 'cpl', label: 'CPL', num: true, cell: (r) => costText(r.cpl, 'não calculável: 0 conversas') },
-        { key: 'sg_spend', label: 'Gasto seguidores', num: true, cell: (r) => noFollow(r, () => fmtBRL(r.sg_spend)) },
-        { key: 'sg_fol', label: 'Seguidores', num: true, cell: (r) => noFollow(r, () => fmtInt(r.sg_fol)) },
-        { key: 'cps', label: 'CPS', num: true, cell: (r) => noFollow(r, () => costText(r.cps, 'não calculável: 0 seguidores')) },
-        { key: 'excl', label: 'Fora da captação', num: true, cell: (r) => fmtBRL(r.excl) },
-        { key: 'nc', label: 'Não conciliado', num: true, cell: (r) => fmtBRL(r.nc) },
-      ],
-    }),
+    secTitle('Resultado por médico'),
+    h(
+      'section',
+      { class: 'card card-flush' },
+      sortableTable({
+        caption: 'Resultado por médico',
+        sort: { key: 'label', dir: 'asc' },
+        onSort: () => {},
+        items: doctorRows,
+        className: 'dt-compare',
+        columns: [
+          { key: 'label', label: 'Médico', cell: (r) => r.label },
+          { key: 'meta', label: 'Gasto Meta', num: true, cell: (r) => fmtBRL(r.meta) },
+          { key: 'google', label: 'Gasto Google', num: true, cell: (r) => gCell(r.google) },
+          { key: 'total', label: 'Gasto total', num: true, cell: (r) => gCell(r.total) },
+          { key: 'conv', label: 'Conversas', num: true, cell: (r) => fmtInt(r.conv) },
+          { key: 'cpl', label: 'Custo / conversa', num: true, cell: (r) => costText(r.cpl, 'não calculável: 0 conversas') },
+          { key: 'fol', label: 'Seguidores', num: true, cell: (r) => fmtInt(r.fol) },
+          { key: 'cps', label: 'Custo / seguidor', num: true, cell: (r) => costText(r.cps, 'não calculável: 0 seguidores') },
+        ],
+      }),
+      h('p', { class: 'note' }, `Gasto Meta ${state.tax ? 'com imposto estimado' : 'bruto'}; Google Ads pelo valor gasto. Custos usam só o gasto do próprio funil de cada médico.${googleNote}`),
+    ),
   );
   put(main, entityPanels(view, range));
 
