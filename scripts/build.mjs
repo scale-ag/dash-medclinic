@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Monta o site estático em --out a partir de um snapshot validado.
 // Produção: só aceita snapshot kind=production da Meta. Sintético apenas com --allow-synthetic (preview/teste local).
-import { cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { withProfileCampaigns } from '../src/node/profile-campaigns.js';
@@ -28,6 +28,15 @@ async function main() {
   await mkdir(join(out, 'data'), { recursive: true });
   await cp(join(ROOT, 'src/web'), out, { recursive: true });
   await cp(join(ROOT, 'src/shared'), join(out, 'shared'), { recursive: true });
+  // Cache-busting: cada publicação recebe uma versão nos links do HTML e nos imports dos módulos,
+  // para o navegador nunca misturar arquivos novos com antigos guardados em cache (Pages: max-age 600).
+  const ver = (/^[0-9a-f]{7,40}$/.test(process.env.GITHUB_SHA || '') ? process.env.GITHUB_SHA.slice(0, 12) : Date.now().toString(36));
+  const stamp = (text) => text.replace(/((?:from\s+|import\s*\(\s*)['"])(\.{1,2}\/[^'"?]+\.js)(['"])/g, `$1$2?v=${ver}$3`);
+  for (const f of await readdir(out, { recursive: true })) {
+    const path = join(out, f);
+    if (f.endsWith('.js')) await writeFile(path, stamp(await readFile(path, 'utf8')));
+    else if (f.endsWith('.html')) await writeFile(path, (await readFile(path, 'utf8')).replace(/((?:src|href)=")(\.\/[^"?]+\.(?:js|css))"/g, `$1$2?v=${ver}"`));
+  }
 
   const publicConfig = {
     campaign_map: withProfileCampaigns(snapshot, campaignMap, accounts.accounts),
