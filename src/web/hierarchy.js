@@ -4,6 +4,7 @@ import { renderTimeChart } from './charts.js';
 import { eachDay } from './shared/dates.js';
 import { sumRows, deriveMetrics, spendBRL, ratio } from './shared/metrics.js';
 import { fmtBRL, fmtInt, fmtPct, fmtAxisBRL } from './shared/format.js';
+import { crmMetrics } from './shared/clint.js';
 import { CATEGORY } from './shared/classify.js';
 
 const levels = [
@@ -31,12 +32,16 @@ function summarize(rows, tax) {
     m[count] = t[count];
     m[cost] = ratio(spendBRL(t.spend_cents, tax), t[count]);
   }
-  return m;
+  return Object.assign(m,crmMetrics(rows,tax));
 }
 
 function columnsFor(view, singular) {
   const specs = [['spend','Gasto',fmtBRL], ['cpm','CPM',fmtBRL], ['ctr','CTR',fmtPct]];
-  if (view.result !== 'follows') {
+  if (view.category === 'whatsapp') {
+    specs.splice(1,0,['conversations','Conversas',fmtInt],['cpl','Custo / conversa',fmtBRL],
+      ['qualified','Qualificados',fmtInt],['cpql','Custo / qualif.',fmtBRL],
+      ['scheduled','Agendamentos',fmtInt],['cpa','Custo / agend.',fmtBRL],['crmSpend','Gasto coberto',fmtBRL]);
+  } else if (view.result !== 'follows') {
     specs.push(['cr','CR',fmtPct], ['convlp','ConvLP',fmtPct], ['conversations','Conversas',fmtInt], ['cpl','CPL',fmtBRL]);
   }
   if (view.result !== 'conversations') specs.push(['follows','Seguidores',fmtInt], ['cps','CPS',fmtBRL]);

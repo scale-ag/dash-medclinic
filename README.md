@@ -9,7 +9,16 @@ seguidores, por médico.
 Painel público em [MedClinic](https://scale-ag.github.io/dash-medclinic/). A coleta diária por anúncio alimenta as cinco visões. A configuração da atualização automática está em [Implantação](docs/IMPLANTACAO.md).
 
 O resultado de captação é **conversa iniciada no WhatsApp**. Não é paciente, agendamento nem consulta.
-Não há Google, CRM, planilhas de leads, ROAS nem faturamento.
+As abas de WhatsApp também conciliam o CRM Clint. Google Ads mantém a coleta e a planilha de contatos próprias.
+
+## Clint nas abas de WhatsApp
+
+- O deploy executa scripts/collect-clint.mjs após o build. O segredo CLINT_API_TOKEN fica no GitHub Actions, restrito à etapa de leitura da API /v1 da Clint. Para renovar, atualize o segredo e execute Deploy dashboard em main. Nunca grave a chave no repositório.
+- src/node/clint.js busca as origens individuais de Dr. Ailton e Dra. Taísa e pagina todos os negócios a cada atualização para refletir avanços tardios. Exclui a base antiga e a agenda separada. Contato único por médico, atribuído à primeira entrada conciliada em Brasília. Exige os três IDs exatos, data de entrada, médico e destino WhatsApp no modelo da Meta. Negócios sem atribuição não entram. O histórico identificado começa em 07/12/2026, com primeiro dia possivelmente parcial.
+- Contagem acumulada inferida da etapa atual mais avançada do contato, incluindo negócios posteriormente perdidos. Qualificado, Negociação, Próximos Meses e todas as etapas seguintes contam como qualificação. Consulta Agendada, Agendamento Confirmado, Consulta Realizada, No-Show e Acompanhamento contam como agendamento. Não equivale a uma contagem de consultas realizadas nem à data de marcação. Recuos, saltos de etapa e lançamentos sem rastreamento podem alterar os resultados.
+- src/shared/clint.js valida e cruza apenas data, ID público do anúncio e duas contagens. data/clint.json nunca recebe registros individuais. Usar os totais do gasto de WhatsApp de cada médico nos dias cobertos e os filtros ativos, com o fator Meta opcional uma vez. O CSV informa esse gasto na coluna gasto_meta_coberto_clint_brl. Divisor zero resulta em traço. Sem cobertura, o CSV fica vazio nessas colunas.
+- Em falha, o coletor tenta recuperar o último agregado válido com a data original. Sem agregado íntegro, a área Clint fica indisponível sem interromper as demais fontes. Conferir o passo da Clint e a hora de coleta, inclusive após um deploy verde.
+- Testar npm test, depois npm run build com a base válida, node scripts/collect-clint.mjs no ambiente protegido, npm run validate e npm run preview. Conferir no período fechado os totais com e sem imposto, gráfico, tabela diária, campanha, conjunto, anúncio e CSV. A agenda externa existente dispara a cada 30 min, com contingência horária.
 
 A CA03 contém impulsionamentos identificados pelo perfil do criativo. Cada conjunto precisa apontar para o Instagram do médico e ter destino, otimização ou botão de visita ao perfil. O painel conta os seguidores atribuídos pela Meta. O histórico disponível começa em maio de 2025.
 

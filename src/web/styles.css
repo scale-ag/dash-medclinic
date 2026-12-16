@@ -1406,3 +1406,31 @@ table.tree th.tree-name {
 /* tabelas da visão geral cabem no painel */
 .dt-daily th, .dt-daily td, .dt-compare th, .dt-compare td { padding: 6px 7px; font-size: 12px; }
 .dt-compare thead th, .dt-daily thead th { font-size: 10.5px; letter-spacing: 0.02em; }
+
+.clint-panel { margin:12px 0 16px; padding:16px; }
+.clint-head { display:flex; align-items:baseline; gap:6px 18px; flex-wrap:wrap; margin-bottom:12px }
+.clint-head h3 { margin:0; font-size:16px }
+.clint-period,.clint-update,.clint-info { color:var(--muted); font-size:12px; line-height:1.5 }
+.clint-update { margin-left:auto }
+.clint-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px }
+.clint-grid .step { padding:12px; align-items:flex-start; min-width:0 }
+.clint-grid .step .m-label { white-space:normal; font-size:12px; line-height:1.35 }
+.clint-grid .m-val { margin-top:5px; font-variant-numeric:tabular-nums }
+.clint-info { margin-top:10px }
+.clint-info summary { cursor:pointer }
+.clint-info p { margin:6px 0 }
+@media(max-width:1050px){
+ .clint-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+ .clint-update { margin-left:0 }
+}
+@media(max-width:540px){
+ .clint-panel { padding:10px }
+ .clint-grid { gap:7px }
+ .clint-grid .step { padding:9px }
+ .clint-grid .m-val { font-size:clamp(16px,4.6vw,21px); white-space:normal; overflow-wrap:anywhere }
+ .clint-grid .m-label { min-height:2.7em }
+}
+
+.panel-chart h3:has(.clint-chart){display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.clint-chart{max-width:100%}
+@media(max-width:700px){.clint-chart{width:100%;font-size:16px;min-height:44px}}

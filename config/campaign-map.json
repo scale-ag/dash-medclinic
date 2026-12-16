@@ -1,6 +1,6 @@
 {
   "$comment": "Mapa EXPLÍCITO campaign_id -> médico -> funil. A conta e o prefixo do nome (ENGJ/TRAF/DTS/DAT) NÃO determinam a classificação. Campanhas fora deste mapa ficam como 'não classificadas' e não entram em nenhum custo. Funis 'whatsapp' e 'seguidores' são conferidos por conjunto contra destination_type; divergentes ou mistos ficam 'não conciliados' e fora do custo. Campanha MISTA POR MÉDICO: doctor=null + doctor_scope='adset' + adsets{<adset_id>: {doctor, note}}; conjunto com doctor=null (a confirmar) ou ausente do mapa fica fora de qualquer custo. Conciliação manual de destino por conjunto: adsets{<adset_id>: {accept_destination_type, note}}. validation: pendente | destino_conferido (destino/otimização conferidos via API; resultados ainda a comparar com a UI) | conferido (comparado com a UI).",
-  "version": "2026-11-25-r5",
+  "version": "2026-12-16-r6",
   "doctors": {
     "ailton": {
       "label": "Dr. Ailton",
@@ -34,6 +34,14 @@
     }
   },
   "campaigns": {
+    "120251769997930262": {
+      "account_id": "1530307658790959",
+      "doctor": "taisa",
+      "funnel": "whatsapp",
+      "name_observed": "DTS | E2-CAP | P3-MISTO | LEAD | CBO | 2026-12-14 | captação de leads-taísa",
+      "validation": "destino_conferido",
+      "note": "CA02. Em 16/12/2026 o conjunto 120251770437890262 usa WHATSAPP e CONVERSATIONS na coleta da Meta."
+    },
     "120242361567150317": {
       "account_id": "203811442663021",
       "doctor": "taisa",

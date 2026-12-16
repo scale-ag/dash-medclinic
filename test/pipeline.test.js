@@ -140,9 +140,11 @@ test('workflow de deploy: permissões mínimas, ações fixadas por SHA, portão
   const perms = Object.fromEntries(jobs.map((j) => [j.split(':')[0], /permissions:\n((?: {6}.+\n)+)/.exec(j)[1].trim().split(/\n\s*/)]));
   assert.deepEqual(perms, { test: ['contents: read'], 'collect-build': ['contents: read'], deploy: ['pages: write', 'id-token: write'] });
   const secretLines = y.split('\n').filter((l) => l.includes('secrets.'));
-  assert.ok(secretLines.every((l) => /^\s+(META_ACCESS_TOKEN|GOOGLE_ADS_OAUTH|GOOGLE_LEADS_SHEET_ID): \$\{\{ secrets\.\1 \}\}$/.test(l)));
+  assert.ok(secretLines.every((l) => /^\s+(META_ACCESS_TOKEN|GOOGLE_ADS_OAUTH|GOOGLE_LEADS_SHEET_ID|CLINT_API_TOKEN): \$\{\{ secrets\.\1 \}\}$/.test(l)));
+  assert.equal(secretLines.filter(l=>l.includes('CLINT_API_TOKEN')).length,1);
+  assert.match(y,/CLINT_API_TOKEN: .*\n        run: node scripts\/collect-clint\.mjs/);
   assert.match(y, /name: Coletar Google Ads das duas contas\n        env:\n          GOOGLE_ADS_OAUTH:/);
-  const order = ['npm test', 'scripts/collect.mjs', 'scripts/build.mjs', 'scripts/validate-dist.mjs', 'scripts/publish-gate.mjs', 'upload-pages-artifact', 'deploy-pages'];
+  const order = ['npm test', 'scripts/collect.mjs', 'scripts/build.mjs', 'scripts/collect-clint.mjs', 'scripts/validate-dist.mjs', 'scripts/publish-gate.mjs', 'upload-pages-artifact', 'deploy-pages'];
   const idx = order.map((k) => y.indexOf(k));
   assert.ok(idx.every((v, i) => v > 0 && (i === 0 || v > idx[i - 1])), `ordem das etapas: ${idx}`);
   assert.ok(!/secrets\./.test(ci), 'CI de PR não usa secrets');
@@ -154,7 +156,7 @@ test('código do navegador não acessa a API nem credenciais; coletor só fala c
   const shared = await readdir(join(ROOT, 'src/shared'));
   for (const f of [...web.map((x) => `src/web/${x}`), ...shared.map((x) => `src/shared/${x}`)]) {
     const t = readFileSync(join(ROOT, f), 'utf8');
-    assert.ok(!/graph\.facebook\.com|access_token|META_ACCESS_TOKEN|Bearer/.test(t), f);
+    assert.ok(!/graph\.facebook\.com|api\.clint\.digital|CLINT_API_TOKEN|clint_live_|access_token|META_ACCESS_TOKEN|Bearer/.test(t), f);
     assert.ok(!/innerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(t.replace(/'innerHTML não é permitido'/, '')), `${f}: API de HTML inseguro`);
   }
   // Identificadores técnicos da Meta ficam só na seção de metodologia (lidos do snapshot), nunca em cards.
