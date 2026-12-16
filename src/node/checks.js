@@ -17,6 +17,7 @@ const SECRET_PATTERNS = [
   { name: 'token Meta (EAA…)', re: /EAA[A-Za-z0-9]{16,}/ },
   { name: 'parâmetro access_token', re: /access_token\s*[=:]/i },
   { name: 'header Authorization Bearer', re: /Bearer\s+[A-Za-z0-9._\-~+/=]{16,}/ },
+  { name: 'token Clint', re: /clint_live_[a-zA-Z0-9_-]{16,}/ },
   { name: 'token GitHub', re: /\b(ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{16,}/ },
 ];
 

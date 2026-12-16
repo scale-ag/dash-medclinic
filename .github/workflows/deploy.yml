@@ -81,6 +81,10 @@ jobs:
         run: node scripts/collect.mjs --base .work/base.json --out .work/snapshot.json
       - name: Montar site
         run: node scripts/build.mjs --snapshot .work/snapshot.json --out dist
+      - name: Conciliar Clint com o WhatsApp da Meta por médico
+        env:
+          CLINT_API_TOKEN: ${{ secrets.CLINT_API_TOKEN }}
+        run: node scripts/collect-clint.mjs
       - name: Coletar Google Ads das duas contas
         env:
           GOOGLE_ADS_OAUTH: ${{ secrets.GOOGLE_ADS_OAUTH }}

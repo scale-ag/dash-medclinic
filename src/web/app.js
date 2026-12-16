@@ -1,8 +1,9 @@
 // Dashboard MedClinic — captação por conversas iniciadas no WhatsApp e seguidores, por médico.
-// Fonte única: snapshot coletado da Meta Marketing API (somente leitura). Nenhum dado de demonstração:
+// Fontes independentes de mídia e CRM. Nenhum dado de demonstração:
 // se o snapshot não carregar, a página mostra o erro; se for sintético, mostra uma faixa de alerta.
 // Layout no padrão visual dos dashboards da agência Scale (sidebar, topbar, funil + painel combinado).
 import { h, clear, put } from './dom.js';
+import { bindClint, crmMetrics, crmColumns } from './shared/clint.js';
 import { renderGoogle, googleSpendByDoctor } from './google.js';
 import { renderTimeChart, renderComboChart } from './charts.js';
 import { sortableTable } from './tables.js';
@@ -42,6 +43,7 @@ const state = {
   adsetId: '',
   adId: '',
   tax: true,
+  chartResult:'conversations',
   dailySort: { key: 'date', dir: 'desc' },
   pendingSort: { key: 'spend', dir: 'desc' },
   open: new Set(),
@@ -136,6 +138,8 @@ async function load({ reload = false } = {}) {
   app.snapshot = snapshot;
   app.google = await fetchJson(`./data/google.json${bust}`).catch(() => null);
   app.model = buildModel(snapshot, config.campaign_map);
+  const crm = await fetchJson(`./data/clint.json${bust}`).catch(() => null);
+  app.clint = bindClint(app.model,crm);
   app.taxFactor = taxFactorFromConfig(config.tax);
   app.loadedAt = new Date();
   return { previous, current: snapshot.generated_at };
@@ -443,6 +447,11 @@ function exportCsv(view, range) {
     { header: 'impressoes', type: 'integer', value: (r) => r.impressions },
     { header: 'cliques_no_link', type: 'integer', value: (r) => r.link_clicks },
   ];
+  if (view.category === 'whatsapp') {
+    const tax = {taxEnabled:state.tax,taxFactor:app.taxFactor};
+    columns.push({header:'gasto_meta_coberto_clint_brl',type:'number',value:r=>crmMetrics([r],tax).crmSpend},
+      ...crmColumns.map(([key,,header])=>({header,type:moneyKey(key)?'number':'integer',value:r=>crmMetrics([r],tax)[key]})));
+  }
   const csv = toCsv(columns, rows);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `medclinic_${safeFilenamePart(view.id)}_${range.since}_${range.until}${app.snapshot.kind !== 'production' ? '_SINTETICO' : ''}.csv` });
@@ -576,6 +585,24 @@ function funnelSteps(view, m) {
   ];
 }
 
+const moneyKey = key => key==='cpql' || key==='cpa';
+const crmValue = (key,v) => (moneyKey(key)?fmtBRL:fmtInt)(v);
+function clintPanel(doctor, totals, dates) {
+  const src=app.clint;
+  const first=dates[0], last=dates.at(-1);
+  const span=first===last ? formatDateBR(first) : formatDateBR(first)+' a '+formatDateBR(last);
+  return h('section',{class:'card clint-panel','aria-label':'Resultados da Clint'},
+    h('div',{class:'clint-head'},h('h3',null,'Clint · '+doctor.label),
+      h('span',{class:'clint-period'},span,' · ',fmtBRL(totals.crmSpend),state.tax?' com imposto estimado':' sem imposto'),
+      h('span',{class:'clint-update'},'Coleta em '+formatDateTimeBR(src.generated_at)+' · Brasília')),
+    h('div',{class:'clint-grid'},crmColumns.map(([key,label])=>
+      step({label, value:crmValue(key,totals[key]),tone:moneyKey(key)?'':'hl-seg'}))),
+    h('details',{class:'clint-info'},h('summary',null,'Como contamos os resultados da Clint'),
+      h('p',null,'Um contato por médico na data de entrada na Clint, com campanha, conjunto e anúncio de WhatsApp confirmados na Meta. Os resultados podem mudar conforme a equipe movimenta o negócio.'),
+      h('p',null,'Qualificados incluem Qualificado, Negociação, Próximos Meses e etapas de agendamento. Agendamentos incluem Consulta Agendada, Agendamento Confirmado, Consulta Realizada, No-Show e Acompanhamento. As etapas são cumulativas e incluem negócios perdidos após a qualificação.'),
+      h('p',null,'O custo usa o gasto de WhatsApp no período coberto dividido pelo total da respectiva etapa. Sem resultado, o custo aparece como traço. Os dados por anúncio anteriores a 07/12/2026 ficam em branco no CSV.')));
+}
+
 function renderFunnel(main, view, range) {
   const map = app.config.campaign_map;
   const doctor = map.doctors[view.doctor];
@@ -584,7 +611,7 @@ function renderFunnel(main, view, range) {
   put(
     main,
     secTitle(`${view.category === 'whatsapp' ? 'Funil WhatsApp' : 'Funil de seguidores'} & evolução diária · ${doctor.label}`),
-    h('p', { class: 'view-intro' }, `${doctor.specialty} · ${view.category === 'whatsapp' ? 'Resultado = conversas iniciadas no WhatsApp (não são pacientes, agendamentos nem consultas).' : 'Resultado = seguidores do Instagram vindos de campanhas EXCLUSIVAS de seguidores.'}`),
+    h('p', { class: 'view-intro' }, `${doctor.specialty} · ${view.category === 'whatsapp' ? 'Conversas da Meta e resultados da Clint por data de entrada.' : 'Resultado = seguidores do Instagram vindos de campanhas EXCLUSIVAS de seguidores.'}`),
   );
   const activeSets = new Set(filterRows(app.model.rows, { range }).map(row => row.adset_id));
   const pendingDoctor = pendingDoctorAdsets(app.model, view).filter(item => activeSets.has(item.adset_id));
@@ -640,6 +667,20 @@ function renderFunnel(main, view, range) {
       ),
     );
   }
+  const whatsapp = view.category === 'whatsapp';
+  const tax = {taxEnabled:state.tax,taxFactor:app.taxFactor};
+  const isCovered = date => app.clint && date>=app.clint.since && date<=app.clint.until && app.model.coveredDates.has(date);
+  const dates = whatsapp && !range.empty ? [...app.model.coveredDates].filter(d=>isCovered(d) && d>=range.since && d<=range.until).sort() : [];
+  const crm = crmMetrics(rows,tax,dates.length>0);
+  if (whatsapp) {
+    if (!dates.length) main.append(notice('warn',app.clint?'Sem cobertura da Clint neste período. Dados disponíveis a partir de '+formatDateBR(app.clint.since)+'.':'Coleta da Clint indisponível. Os indicadores da Meta continuam disponíveis.'));
+    else {
+      if (dates.length!==diffDays(range.since,range.until)+1) main.append(notice('warn','Clint com cobertura parcial. Os custos abaixo usam só os dias em comum com a Meta.'));
+      if (Date.parse(app.snapshot.generated_at)-Date.parse(app.clint.generated_at)>15*60000)
+        main.append(notice('warn','A Clint está desatualizada. Confira o horário da última coleta antes de comparar os custos.'));
+      main.append(clintPanel(doctor,crm,dates));
+    }
+  }
   const leftCard = h('section', { class: 'card', 'aria-label': 'Indicadores do período' }, h('div', { class: 'funnel' }, funnelSteps(view, m)), ...notes);
 
   const noDelivery = !range.empty && rows.length === 0 && !entityFilterActive();
@@ -676,9 +717,21 @@ function renderFunnel(main, view, range) {
       { key: 'cpc', label: 'CPC', num: true, sortValue: (p) => (p.covered ? metrics(p.totals).cpc : null), cell: (p) => cov(p, () => costText(metrics(p.totals).cpc, 'não calculável')) },
       { key: 'cpm', label: 'CPM', num: true, sortValue: (p) => (p.covered ? metrics(p.totals).cpm : null), cell: (p) => cov(p, () => costText(metrics(p.totals).cpm, 'não calculável')) },
     ];
-    const order = ['date','weekday','spend','cpm','ctr','cr','convlp','result','cost','impressions','clicks','cpc'];
+    let order = ['date','weekday','spend','cpm','ctr','cr','convlp','result','cost','impressions','clicks','cpc'];
+    if (whatsapp) {
+      const byDay=new Map();
+      for (const r of rows) {
+        if (!byDay.has(r.date)) byDay.set(r.date,[]);
+        byDay.get(r.date).push(r);
+      }
+      for (const p of points) p.crm=crmMetrics(byDay.get(p.date)||[],tax,Boolean(isCovered(p.date)));
+      const labels=['Qualificados','Custo / qualif.','Agendamentos','Custo / agend.'];
+      for (const [i,[key]] of crmColumns.entries()) columns.push({key,label:labels[i],num:true,
+        sortValue:p=>p.crm[key],cell:p=>crmValue(key,p.crm[key])});
+      order=['date','weekday','spend','result','cost','qualified','cpql','scheduled','cpa','clicks','cpc','impressions','cpm','ctr','cr','convlp'];
+    }
     columns.find(c => c.key === 'spend').label = 'Gasto';
-    columns.find(c => c.key === 'cost').label = view.result === 'follows' ? 'CPS' : 'CPL';
+    columns.find(c => c.key === 'cost').label = view.result === 'follows' ? 'CPS' : 'Custo / conversa';
     if (view.result === 'conversations') {
       for (const [key, label] of [['cr', 'CR'], ['convlp', 'ConvLP']]) {
         columns.push({ key, label, num: true, cell: () => h('span', {title: 'Sem página de destino neste funil.'}, DASH) });
@@ -696,25 +749,39 @@ function renderFunnel(main, view, range) {
       cpc: costText(m.cpc, 'não calculável'),
       cpm: costText(m.cpm, 'não calculável'),
     };
+    if (whatsapp) for (const [key] of crmColumns) footer[key]=crmValue(key,crm[key]);
+    const useClint = whatsapp && dates.length && state.chartResult!=='conversations';
+    const chartLabel = useClint ? (state.chartResult==='scheduled'?'Agendamentos':'Leads qualificados') : L.result;
+    const chartCost = useClint ? (state.chartResult==='scheduled'?'Custo por agendamento':'Custo por lead qualificado') : L.cost;
+    const dailyPoints = useClint ? points.map(p=>({...p,covered:p.crm.crmSpend!==null,values:{
+      res:p.crm[state.chartResult],spend:p.crm.crmSpend,cost:state.chartResult==='scheduled'?p.crm.cpa:p.crm.cpql,
+    }})) : chartPts;
     right = comboPanel({
       title: 'Combinação diária',
-      hint: `${L.result} (barra, eixo esquerdo) · ${spendLabel()} (linha vermelha) · ${L.cost} (linha ${view.result === 'conversations' ? 'clara' : 'amarela'}) — valores em R$ no eixo direito`,
+      hint: `${chartLabel} (barra, eixo esquerdo) · ${spendLabel()} (linha vermelha) · ${chartCost} (linha ${view.result === 'conversations' ? 'clara' : 'amarela'}) — valores em R$ no eixo direito`,
       chart: {
-        points: chartPts,
-        bars: [{ key: 'res', label: L.result, color: L.bar }],
+        points: dailyPoints,
+        bars: [{ key: 'res', label: chartLabel, color: useClint?'--chart-seg':L.bar }],
         lines: [
           { key: 'spend', label: spendLabel(), color: '--chart-gasto' },
-          { key: 'cost', label: L.cost, color: L.costColor },
+          { key: 'cost', label: chartCost, color: L.costColor },
         ],
         countFormat: fmtInt,
         moneyFormat: fmtBRL,
         countAxis: fmtInt,
         moneyAxis: fmtAxisBRL,
-        countTitle: L.short,
+        countTitle: useClint?'Clint':L.short,
       },
       table: dailyTable('Tabela diária', columns, points, footer),
       note: 'Heatmap por coluna (investimento · resultado) · dia mais recente no topo · total ponderado (custo = razão dos totais) · “—” = não calculável; “sem coleta” = dia não coletado.',
     });
+    if (whatsapp && dates.length) {
+      const select = h('select',{class:'select clint-chart','aria-label':'Resultado do gráfico diário',
+        onChange:e=>{ state.chartResult=e.target.value; render(); }},
+        [['conversations','Conversas · Meta'],['qualified','Qualificados · Clint'],['scheduled','Agendamentos · Clint']]
+          .map(([value,label])=>h('option',{value,selected:state.chartResult===value},label)));
+      right.querySelector('h3').append(select);
+    }
   }
   put(main, h('div', { class: 'grid funnel-grid' }, leftCard, right));
   if (!noDelivery) {
@@ -1025,7 +1092,7 @@ function methodologyList() {
   return h(
     'dl',
     { class: 'dl' },
-    item('Fonte', 'Meta Marketing API, somente leitura (Insights nível anúncio/dia). Sem Google, CRM, planilhas, ROAS ou faturamento.'),
+    item('Fonte', 'Meta Marketing API por anúncio e dia. A Clint complementa somente as abas de WhatsApp. Google Ads mantém fonte própria.'),
     item('Snapshot gerado', `${formatDateTimeBR(snap.generated_at)} (horário de Brasília) · ${fmtMinutesAgo((Date.now() - Date.parse(snap.generated_at)) / 60000)} · modo ${snap.collection?.mode === 'incremental' ? 'incremental' : 'completo'}`),
     ...snap.accounts.map((a) =>
       item(
@@ -1073,7 +1140,7 @@ function render() {
   clear(main);
   if (view.kind === 'overview') renderOverview(main, view, range);
   else renderFunnel(main, view, range);
-  put(main, h('p', { class: 'page-foot' }, 'Fonte: Meta Marketing API (somente leitura). Resultado de captação = conversas iniciadas no WhatsApp — não são pacientes, agendamentos ou consultas. Datas em DD/MM/AAAA, fuso America/Sao_Paulo, valores em BRL.'));
+  put(main, h('p', { class: 'page-foot' }, view.category === 'whatsapp' ? 'Gastos e conversas da Meta · Qualificações e agendamentos da Clint por data de entrada · Horário de Brasília · BRL' : 'Fonte: Meta Marketing API (somente leitura). Resultado de captação = conversas iniciadas no WhatsApp — não são pacientes, agendamentos ou consultas. Datas em DD/MM/AAAA, fuso America/Sao_Paulo, valores em BRL.'));
   for (const el of document.querySelectorAll('.key[data-color]')) el.style.setProperty('--key-color', `var(${el.dataset.color})`);
   document.title = `${view.label} · MedClinic`;
 }
