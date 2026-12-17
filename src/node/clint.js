@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+import { setTimeout as pause } from 'node:timers/promises';
 import { dateInTimeZone } from '../shared/dates.js';
 
 export const funnels = {
@@ -13,7 +15,8 @@ export async function pages(get, path) {
   const records = new Map();
   let total;
   for (let page = 1; page <= 1000; page++) {
-    const x = await get(path + (path.includes('?') ? '&' : '?') + 'limit=100&page=' + page);
+    const res = await get(path + (path.includes('?') ? '&' : '?') + 'limit=100&page=' + page);
+    const x = path.startsWith('v2/') ? {...res,totalCount:res.total_count,hasNext:res.has_next} : res;
     if (!Array.isArray(x.data) || Number(x.page) !== page || !Number.isInteger(x.totalCount)) throw Error('pagina');
     total ??= x.totalCount;
     if (total !== x.totalCount) throw Error('contagem');
@@ -30,12 +33,17 @@ export async function pages(get, path) {
 }
 
 // Os identificadores da Clint nunca saem da memória do coletor.
-export function aggregate(model, doctor, origin, deals) {
-  if (origin?.id !== funnels[doctor] || !deals.length) throw Error('origem');
+export function aggregate(model, doctor, origin, deals, memory) {
+  if (origin?.id !== funnels[doctor] || !Array.isArray(deals)) throw Error('origem');
   const stages = new Map(origin.stages.map(s => [s.id,stageLabels.indexOf(normal(s.label))]));
   const ads = new Map(model.rows.filter(r => r.doctor === doctor && r.category === 'whatsapp')
     .map(r => [r.date+'|'+r.ad_id, r]));
   const leads = new Map();
+  if (memory) {
+    for (const [hash,entry] of Object.entries(memory.state.leads)) {
+      if (entry.doctor===doctor) leads.set(hash,entry);
+    }
+  }
   const audit = { total: deals.length, withoutIds: 0, unmatched: 0, matched: 0 };
   for (const d of deals) {
     if (d.origin_id !== origin.id) throw Error('origem');
@@ -51,16 +59,20 @@ export function aggregate(model, doctor, origin, deals) {
     const stage = stages.get(d.stage_id);
     if (!d.contact?.id || !(stage >= 0)) throw Error('etapa');
     audit.matched++;
-    const previous = leads.get(d.contact.id);
+    const hash = memory ? memory.hash(doctor, d.contact.id) : d.contact.id;
+    const previous = leads.get(hash);
     const time = Date.parse(d.created_at);
     // Um contato por médico, atribuído à primeira entrada paga conciliada.
-    const first = !previous || previous.time > time ? { key, time } : previous;
-    leads.set(d.contact.id, { ...first, stage: Math.max(previous?.stage ?? -1,stage) });
+    const first = !previous || (!previous.saved && previous.time > time) ? { key, time } : previous;
+    const peak = Math.max(previous?.stage ?? -1,stage,d.historyStage ?? -1);
+    leads.set(hash,{...first,stage:peak});
   }
   if (!leads.size) throw Error('sem_correspondencia');
   const grouped = new Map();
-  for (const { key, stage } of leads.values()) {
+  for (const [hash, {key,stage}] of leads) {
     if (stage < 3) continue;
+    if (!ads.has(key)) throw Error('atribuicao');
+    if (memory) memory.state.leads[hash] = {doctor,key,stage:stage>=6?6:3,saved:true};
     const { date, ad_id } = ads.get(key);
     const item = grouped.get(key) || { date, ad_id, qualified: 0, scheduled: 0 };
     item.qualified++;
@@ -70,13 +82,59 @@ export function aggregate(model, doctor, origin, deals) {
   return { rows: [...grouped.values()], audit };
 }
 
-export async function collectClint(get, model) {
-  const origins = await pages(get, 'origins');
+
+export function openHistory(state, secret) {
+  if (state?.v!==1 || !state.leads || !state.checked || !secret || secret.length<32) throw Error('arquivo');
+  const hash=(...parts)=>createHmac('sha256',secret).update(JSON.stringify(parts)).digest('hex');
+  const marker=hash('medclinic-history-v1');
+  if ((state.marker || Object.keys(state.leads).length) && state.marker!==marker) throw Error('chave');
+  state.marker=marker;
+  return {state,hash};
+}
+
+// A linha do tempo pode conter também atividades do contato, inclusive em outro funil.
+export function highestStage(deal, events) {
+  let peak=-1;
+  for (const {category,body,date} of events) {
+    if (!body || (body.origin?.id ?? body.origin_id)!==deal.origin_id ||
+        !Number.isFinite(Date.parse(date)) || Date.parse(date)<Date.parse(deal.created_at)) continue;
+    if (category==='DEAL_UPDATE_STAGE') {
+      for (const label of [body.old_stage_label,body.new_stage_label])
+        peak=Math.max(peak,stageLabels.indexOf(normal(label)));
+    } else if (category==='LEAD_CREATE') peak=Math.max(peak,stageLabels.indexOf(normal(body.stage_label)));
+  }
+  return peak;
+}
+
+async function recover(get,doctor,deals,memory) {
+  let scanned=0,recovered=0;
+  for (const d of deals) {
+    const f=d.fields;
+    if (!f?.id_do_anuncio || !f.id_da_campanha || !f.id_do_conjunto_de_anuncios || !d.contact?.id) continue;
+    const lead=memory.state.leads[memory.hash(doctor,d.contact.id)];
+    if (lead?.stage===6) continue;
+    const key=memory.hash('deal',doctor,d.id);
+    const stamp=memory.hash(d.updated_stage_at,d.updated_at,d.stage_id,d.contact.id,d.created_at);
+    const prev=memory.state.checked[key];
+    if (prev?.stamp===stamp) { d.historyStage=prev.peak; continue; }
+    if (!/^[a-f0-9-]{36}$/i.test(d.id)) throw Error('negocio');
+    if (scanned++) await pause(145);
+    const events=await pages(get,'v2/deals/'+d.id+'/history');
+    d.historyStage=Math.max(prev?.peak??-1, highestStage(d,events));
+    if (d.historyStage>=3 && stageLabels.indexOf(normal(d.stage))<3) recovered++;
+    memory.state.checked[key]={stamp,peak:d.historyStage>=6?6:d.historyStage>=3?3:-1};
+  }
+  console.log(doctor,{scanned,recovered});
+}
+
+export async function collectClint(get, model, memory) {
+  const origins = await pages(get, 'v1/origins');
   const rows = [];
   for (const [doctor, id] of Object.entries(funnels)) {
     const origin = origins.find(o => o.id === id);
-    const deals = await pages(get,'deals?origin_id=' + id);
-    const data = aggregate(model,doctor,origin,deals);
+    const deals = await pages(get,'v1/deals?origin_id=' + id);
+    await recover(get,doctor,deals,memory);
+    const data = aggregate(model,doctor,origin,deals,memory);
     rows.push(...data.rows);
     console.log(doctor, data.audit);
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {aggregate,funnels,pages} from '../src/node/clint.js';
+import {aggregate,funnels,pages,openHistory,highestStage} from '../src/node/clint.js';
 import {bindClint,validClint,crmMetrics} from '../src/shared/clint.js';
 
 const origin={id:funnels.ailton,stages:['Em Contato','Qualificado','Negociação','Próximos Meses',
@@ -45,4 +45,46 @@ test('A paginação falha de modo seguro se faltar ou repetir um negócio',async
  assert.equal((await pages(get,'deals?origin_id=1')).length,2);
  await assert.rejects(pages(async p=>({...await get(p),data:[{id:1}]}),'deals'));
  await assert.rejects(pages(async p=>({...await get(p),hasNext:false}),'deals'));
+});
+
+const newMemory=()=>openHistory({v:1,leads:{},checked:{}},'T'.repeat(32));
+test('Clint mantém o contato qualificado após recuo, mudança, exclusão e reentrada',()=>{
+  const memory=newMemory();
+  const run=(...ds)=>aggregate(model(),'ailton',origin,ds,memory).rows[0];
+  const first=run(deal('x','Qualificado'));
+  assert.equal(first.qualified,1);
+  assert.deepEqual(run(deal('x','Em Contato')),first);
+  assert.deepEqual(run(),first);
+  const other=deal('x','No-Show');
+  other.fields.id_do_anuncio='15';
+  const advanced=run(other);
+  assert.deepEqual(advanced,{...first,scheduled:1});
+  assert.deepEqual(run(),advanced);
+  assert.deepEqual(run(deal('x','Qualificado')),advanced);
+  assert.doesNotMatch(JSON.stringify(memory.state), /Privado|contact|email|phone/);
+  assert.throws(()=>openHistory(memory.state,'U'.repeat(32)),/chave/);
+});
+test('Dois contatos no mesmo anúncio não se substituem e médicos não se misturam',()=>{
+  const memory=newMemory();
+  aggregate(model(),'ailton',origin,[deal('x','Negociação')],memory);
+  const {rows}=aggregate(model(),'ailton',origin,[deal('y','Qualificado')],memory);
+  assert.equal(rows[0].qualified,2);
+  assert.notEqual(memory.hash('taisa','x'),memory.hash('ailton','x'));
+});
+test('Recupera mudança de etapa entre coletas e rejeita histórico anterior ou de outro médico',()=>{
+  const d=deal('x','Em Contato');
+  const event={category:'DEAL_UPDATE_STAGE',date:'2026-12-11T15:00:00Z',
+    body:{origin:{id:origin.id},old_stage_label:'Qualificado',new_stage_label:'Em Contato'}};
+  d.historyStage=highestStage(d,[event,{...event,body:{...event.body,origin:{id:funnels.taisa},new_stage_label:'No-Show'}},
+    {...event,date:'2026-11-01T00:00:00Z',body:{...event.body,new_stage_label:'Consulta Realizada'}}]);
+  assert.equal(d.historyStage,3);
+  const memory=newMemory();
+  const data=aggregate(model(),'ailton',origin,[d],memory);
+  assert.equal(data.rows[0].qualified,1);
+  assert.equal(data.rows[0].scheduled,0);
+  assert.equal(highestStage(d,[{...event,body:{...event.body,new_stage_label:'Consulta Agendada'}}]),6);
+});
+test('Timeline V2 lê todas as páginas',async()=>{
+ const rows=await pages(async path=>{const page=Number(path.at(-1));return {page,total_count:2,has_next:page===1,data:[{id:page}]};},'v2/deals/id/history');
+ assert.equal(rows.length,2);
 });

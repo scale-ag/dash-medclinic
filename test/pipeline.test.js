@@ -140,8 +140,9 @@ test('workflow de deploy: permissões mínimas, ações fixadas por SHA, portão
   const perms = Object.fromEntries(jobs.map((j) => [j.split(':')[0], /permissions:\n((?: {6}.+\n)+)/.exec(j)[1].trim().split(/\n\s*/)]));
   assert.deepEqual(perms, { test: ['contents: read'], 'collect-build': ['contents: read'], deploy: ['pages: write', 'id-token: write'] });
   const secretLines = y.split('\n').filter((l) => l.includes('secrets.'));
-  assert.ok(secretLines.every((l) => /^\s+(META_ACCESS_TOKEN|GOOGLE_ADS_OAUTH|GOOGLE_LEADS_SHEET_ID|CLINT_API_TOKEN): \$\{\{ secrets\.\1 \}\}$/.test(l)));
-  assert.equal(secretLines.filter(l=>l.includes('CLINT_API_TOKEN')).length,1);
+  assert.ok(secretLines.every((l) => /^\s+(META_ACCESS_TOKEN|GOOGLE_ADS_OAUTH|GOOGLE_LEADS_SHEET_ID|CLINT_API_TOKEN|MEDCLINIC_HISTORY_SSH|MEDCLINIC_HISTORY_HMAC): \$\{\{ secrets\.\1 \}\}$/.test(l)));
+  for (const key of ['CLINT_API_TOKEN','MEDCLINIC_HISTORY_HMAC','MEDCLINIC_HISTORY_SSH'])
+    assert.equal(secretLines.filter(l=>l.includes(key)).length,1);
   assert.match(y,/CLINT_API_TOKEN: .*\n        run: node scripts\/collect-clint\.mjs/);
   assert.match(y, /name: Coletar Google Ads das duas contas\n        env:\n          GOOGLE_ADS_OAUTH:/);
   const order = ['npm test', 'scripts/collect.mjs', 'scripts/build.mjs', 'scripts/collect-clint.mjs', 'scripts/validate-dist.mjs', 'scripts/publish-gate.mjs', 'upload-pages-artifact', 'deploy-pages'];

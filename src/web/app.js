@@ -593,12 +593,12 @@ function clintPanel(doctor, totals, dates) {
   const span=first===last ? formatDateBR(first) : formatDateBR(first)+' a '+formatDateBR(last);
   return h('section',{class:'card clint-panel','aria-label':'Resultados da Clint'},
     h('div',{class:'clint-head'},h('h3',null,'Clint · '+doctor.label),
-      h('span',{class:'clint-period'},span,' · ',fmtBRL(totals.crmSpend),state.tax?' com imposto estimado':' sem imposto'),
+      h('span',{class:'clint-period'},'Acumulado por data de entrada · ',span,' · ',fmtBRL(totals.crmSpend),state.tax?' com imposto estimado':' sem imposto'),
       h('span',{class:'clint-update'},'Coleta em '+formatDateTimeBR(src.generated_at)+' · Brasília')),
     h('div',{class:'clint-grid'},crmColumns.map(([key,label])=>
       step({label, value:crmValue(key,totals[key]),tone:moneyKey(key)?'':'hl-seg'}))),
-    h('details',{class:'clint-info'},h('summary',null,'Como contamos os resultados da Clint'),
-      h('p',null,'Um contato por médico na data de entrada na Clint, com campanha, conjunto e anúncio de WhatsApp confirmados na Meta. Os resultados podem mudar conforme a equipe movimenta o negócio.'),
+    h('details',{class:'clint-info'},h('summary',null,'Como funciona a contagem acumulada da Clint'),
+      h('p',null,'Um contato por médico na data de entrada na Clint, com campanha, conjunto e anúncio de WhatsApp confirmados na Meta. Usamos também o histórico de etapas desde 07/12/2026. Uma qualificação ou um agendamento já registrado permanece mesmo após retorno de etapa ou exclusão.'),
       h('p',null,'Qualificados incluem Qualificado, Negociação, Próximos Meses e etapas de agendamento. Agendamentos incluem Consulta Agendada, Agendamento Confirmado, Consulta Realizada, No-Show e Acompanhamento. As etapas são cumulativas e incluem negócios perdidos após a qualificação.'),
       h('p',null,'O custo usa o gasto de WhatsApp no período coberto dividido pelo total da respectiva etapa. Sem resultado, o custo aparece como traço. Os dados por anúncio anteriores a 07/12/2026 ficam em branco no CSV.')));
 }
