@@ -83,6 +83,8 @@ jobs:
         run: node scripts/build.mjs --snapshot .work/snapshot.json --out dist
       - name: Conciliar Clint com o WhatsApp da Meta por médico
         env:
+          MEDCLINIC_HISTORY_SSH: ${{ secrets.MEDCLINIC_HISTORY_SSH }}
+          MEDCLINIC_HISTORY_HMAC: ${{ secrets.MEDCLINIC_HISTORY_HMAC }}
           CLINT_API_TOKEN: ${{ secrets.CLINT_API_TOKEN }}
         run: node scripts/collect-clint.mjs
       - name: Coletar Google Ads das duas contas
