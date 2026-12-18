@@ -3,7 +3,7 @@
 // se o snapshot não carregar, a página mostra o erro; se for sintético, mostra uma faixa de alerta.
 // Layout no padrão visual dos dashboards da agência Scale (sidebar, topbar, funil + painel combinado).
 import { h, clear, put } from './dom.js';
-import { bindClint, crmMetrics, crmColumns } from './shared/clint.js';
+import { bindClint, crmMetrics, crmColumns, crmHistory } from './shared/clint.js?v=20261218';
 import { renderGoogle, googleSpendByDoctor } from './google.js';
 import { renderTimeChart, renderComboChart } from './charts.js';
 import { sortableTable } from './tables.js';
@@ -587,20 +587,27 @@ function funnelSteps(view, m) {
 
 const moneyKey = key => key==='cpql' || key==='cpa';
 const crmValue = (key,v) => (moneyKey(key)?fmtBRL:fmtInt)(v);
-function clintPanel(doctor, totals, dates) {
+function clintPanel(doctor, history, totals, dates) {
   const src=app.clint;
-  const first=dates[0], last=dates.at(-1);
-  const span=first===last ? formatDateBR(first) : formatDateBR(first)+' a '+formatDateBR(last);
+  const span=(a,b)=>a===b?formatDateBR(a):formatDateBR(a)+' a '+formatDateBR(b);
+  const cost=m=>fmtBRL(m.crmSpend)+(state.tax?' com imposto estimado':' sem imposto');
+  const cards=(m,cls)=>h('div',{class:'clint-grid '+cls},crmColumns.map(([key,label])=>
+    step({label,value:crmValue(key,m[key]),tone:moneyKey(key)?'':'hl-seg'})));
   return h('section',{class:'card clint-panel','aria-label':'Resultados da Clint'},
-    h('div',{class:'clint-head'},h('h3',null,'Clint · '+doctor.label),
-      h('span',{class:'clint-period'},'Acumulado por data de entrada · ',span,' · ',fmtBRL(totals.crmSpend),state.tax?' com imposto estimado':' sem imposto'),
+    h('div',{class:'clint-head'},h('h3',null,'Clint · '+doctor.label+' · Histórico acumulado'),
+      h('span',{class:'clint-period'},span(src.since,src.until),' · ',cost(history)),
       h('span',{class:'clint-update'},'Coleta em '+formatDateTimeBR(src.generated_at)+' · Brasília')),
-    h('div',{class:'clint-grid'},crmColumns.map(([key,label])=>
-      step({label, value:crmValue(key,totals[key]),tone:moneyKey(key)?'':'hl-seg'}))),
+    cards(history,'clint-history'),
+    h('p',{class:'clint-period'},'O histórico mantém os resultados já registrados, mesmo após desqualificação ou exclusão. O filtro de datas altera apenas o período abaixo, os gráficos e as tabelas.'),
+    dates.length ? [
+      h('div',{class:'clint-head clint-slice'},h('h3',null,'Período selecionado'),
+        h('span',{class:'clint-period'},'Por data de entrada · ',span(dates[0],dates.at(-1)),' · ',cost(totals))),
+      cards(totals,'clint-window')
+    ] : null,
     h('details',{class:'clint-info'},h('summary',null,'Como funciona a contagem acumulada da Clint'),
       h('p',null,'Um contato por médico na data de entrada na Clint, com campanha, conjunto e anúncio de WhatsApp confirmados na Meta. Usamos também o histórico de etapas desde 07/12/2026. Uma qualificação ou um agendamento já registrado permanece mesmo após retorno de etapa ou exclusão.'),
       h('p',null,'Qualificados incluem Qualificado, Negociação, Próximos Meses e etapas de agendamento. Agendamentos incluem Consulta Agendada, Agendamento Confirmado, Consulta Realizada, No-Show e Acompanhamento. As etapas são cumulativas e incluem negócios perdidos após a qualificação.'),
-      h('p',null,'O custo usa o gasto de WhatsApp no período coberto dividido pelo total da respectiva etapa. Sem resultado, o custo aparece como traço. Os dados por anúncio anteriores a 07/12/2026 ficam em branco no CSV.')));
+      h('p',null,'Cada bloco divide o gasto de WhatsApp pelas ocorrências da etapa no mesmo intervalo. Os filtros de campanha, conjunto e anúncio valem para os dois blocos. Os resultados do período já fazem parte do histórico. Sem resultado, o custo aparece como traço. Os dados por anúncio anteriores a 07/12/2026 ficam em branco no CSV.')));
 }
 
 function renderFunnel(main, view, range) {
@@ -678,7 +685,10 @@ function renderFunnel(main, view, range) {
       if (dates.length!==diffDays(range.since,range.until)+1) main.append(notice('warn','Clint com cobertura parcial. Os custos abaixo usam só os dias em comum com a Meta.'));
       if (Date.parse(app.snapshot.generated_at)-Date.parse(app.clint.generated_at)>15*60000)
         main.append(notice('warn','A Clint está desatualizada. Confira o horário da última coleta antes de comparar os custos.'));
-      main.append(clintPanel(doctor,crm,dates));
+    }
+    if (app.clint) {
+      const history=crmHistory(viewRows(app.model,view),filters(range),app.clint,tax);
+      main.append(clintPanel(doctor,history,crm,dates));
     }
   }
   const leftCard = h('section', { class: 'card', 'aria-label': 'Indicadores do período' }, h('div', { class: 'funnel' }, funnelSteps(view, m)), ...notes);

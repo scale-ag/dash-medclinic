@@ -1434,3 +1434,9 @@ table.tree th.tree-name {
 .panel-chart h3:has(.clint-chart){display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
 .clint-chart{max-width:100%}
 @media(max-width:700px){.clint-chart{width:100%;font-size:16px;min-height:44px}}
+
+.clint-slice { border-top:1px solid var(--border); padding-top:12px; margin-top:12px }
+.clint-slice h3 { font-size:14px }
+.clint-window .step { background:transparent; border:1px solid var(--border); padding-block:9px }
+.clint-window .step .m-val { font-size:18px }
+.clint-panel > p.clint-period { margin:10px 0 0 }

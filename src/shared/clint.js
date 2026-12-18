@@ -1,3 +1,4 @@
+import { filterRows } from './model.js';
 import { ratio, spendBRL } from './metrics.js';
 import { isIsoDate } from './dates.js';
 
@@ -44,4 +45,10 @@ export function crmMetrics(rows, tax, covered=false) {
   if (!covered) return { crmSpend:null, qualified:null, cpql:null, scheduled:null, cpa:null };
   const crmSpend=spendBRL(cents,tax);
   return { crmSpend,qualified,cpql:ratio(crmSpend,qualified),scheduled,cpa:ratio(crmSpend,scheduled) };
+}
+
+// As datas do seletor não limitam o histórico. Mantém o médico e os filtros de mídia.
+export function crmHistory(doctorRows, selection, coverage, tax) {
+  const range={since:coverage.since,until:coverage.until};
+  return crmMetrics(filterRows(doctorRows,{...selection,range}),tax,true);
 }

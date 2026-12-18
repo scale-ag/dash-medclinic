@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {aggregate,funnels,pages,openHistory,highestStage} from '../src/node/clint.js';
-import {bindClint,validClint,crmMetrics} from '../src/shared/clint.js';
+import {bindClint,validClint,crmMetrics,crmHistory} from '../src/shared/clint.js';
 
 const origin={id:funnels.ailton,stages:['Em Contato','Qualificado','Negociação','Próximos Meses',
   'Consulta Agendada','Agendamento Confirmado','Consulta Realizada','No-Show','Acompanhamento'].map(label=>({label,id:label}))};
@@ -87,4 +87,18 @@ test('Recupera mudança de etapa entre coletas e rejeita histórico anterior ou 
 test('Timeline V2 lê todas as páginas',async()=>{
  const rows=await pages(async path=>{const page=Number(path.at(-1));return {page,total_count:2,has_next:page===1,data:[{id:page}]};},'v2/deals/id/history');
  assert.equal(rows.length,2);
+});
+
+test('O histórico permanece quando a janela avança e o custo segue o gasto correspondente',()=>{
+  const coverage={since:'2026-12-07',until:'2026-12-18'};
+  const rows=[8,9,9,10,15,16].map((n,i)=>({date:'2026-12-'+String(n).padStart(2,'0'),ad_id:String(i),campaign_id:i<4?'1':'2',spend_cents:1000,crm:{qualified:1,scheduled:1}}));
+  const tax={taxEnabled:false,taxFactor:1.1385};
+  const range={since:'2026-12-12',until:'2026-12-18'};
+  const history=crmHistory(rows,{range},coverage,tax);
+  assert.equal(history.scheduled,6);
+  assert.equal(history.qualified,6);
+  assert.equal(history.cpa,10);
+  assert.equal(crmMetrics(rows.slice(4),tax).scheduled,2);
+  assert.equal(crmHistory(rows,{range,campaignId:'1'},coverage,tax).scheduled,4);
+  assert.equal(crmHistory(rows,{range:{empty:true}},coverage,tax).scheduled,6);
 });
