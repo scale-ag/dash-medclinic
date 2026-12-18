@@ -4,7 +4,7 @@ import { renderTimeChart } from './charts.js';
 import { eachDay } from './shared/dates.js';
 import { sumRows, deriveMetrics, spendBRL, ratio } from './shared/metrics.js';
 import { fmtBRL, fmtInt, fmtPct, fmtAxisBRL } from './shared/format.js';
-import { crmMetrics } from './shared/clint.js';
+import { crmMetrics } from './shared/clint.js?v=dual1';
 import { CATEGORY } from './shared/classify.js';
 
 const levels = [

@@ -33,6 +33,15 @@ export async function pages(get, path) {
 }
 
 // Os identificadores da Clint nunca saem da memória do coletor.
+function mergeDates(a,b) {
+  const result={};
+  for (const field of ['qualifiedAt','scheduledAt']) {
+    const first=[a?.[field],b?.[field]].filter(Boolean).sort()[0];
+    if (first) result[field]=first;
+  }
+  return result;
+}
+
 export function aggregate(model, doctor, origin, deals, memory) {
   if (origin?.id !== funnels[doctor] || !Array.isArray(deals)) throw Error('origem');
   const stages = new Map(origin.stages.map(s => [s.id,stageLabels.indexOf(normal(s.label))]));
@@ -65,21 +74,31 @@ export function aggregate(model, doctor, origin, deals, memory) {
     // Um contato por médico, atribuído à primeira entrada paga conciliada.
     const first = !previous || (!previous.saved && previous.time > time) ? { key, time } : previous;
     const peak = Math.max(previous?.stage ?? -1,stage,d.historyStage ?? -1);
-    leads.set(hash,{...first,stage:peak});
+    leads.set(hash,{...first,stage:peak,...mergeDates(previous,d.historyDates)});
   }
   if (!leads.size) throw Error('sem_correspondencia');
   const grouped = new Map();
-  for (const [hash, {key,stage}] of leads) {
+  const events = new Map();
+  for (const [hash, lead] of leads) {
+    const {key,stage}=lead;
     if (stage < 3) continue;
     if (!ads.has(key)) throw Error('atribuicao');
-    if (memory) memory.state.leads[hash] = {doctor,key,stage:stage>=6?6:3,saved:true};
+    if (memory) memory.state.leads[hash] = {doctor,key,stage:stage>=6?6:3,saved:true,...mergeDates(lead)};
     const { date, ad_id } = ads.get(key);
     const item = grouped.get(key) || { date, ad_id, qualified: 0, scheduled: 0 };
     item.qualified++;
     if (stage >= 6) item.scheduled++;
     grouped.set(key,item);
+    for (const metric of ['qualified','scheduled']) {
+      const when=lead[metric+'At'];
+      if (!when || when<date || when>model.snapshot?.today) continue;
+      const eventKey=when+'|'+ad_id;
+      const event=events.get(eventKey) ?? {date:when,ad_id,qualified:0,scheduled:0};
+      event[metric]++;
+      events.set(eventKey,event);
+    }
   }
-  return { rows: [...grouped.values()], audit };
+  return { rows: [...grouped.values()], events:[...events.values()], audit };
 }
 
 
@@ -93,50 +112,60 @@ export function openHistory(state, secret) {
 }
 
 // A linha do tempo pode conter também atividades do contato, inclusive em outro funil.
-export function highestStage(deal, events) {
+export function milestones(deal, events) {
+  let dates={};
   let peak=-1;
   for (const {category,body,date} of events) {
     if (!body || (body.origin?.id ?? body.origin_id)!==deal.origin_id ||
         !Number.isFinite(Date.parse(date)) || Date.parse(date)<Date.parse(deal.created_at)) continue;
-    if (category==='DEAL_UPDATE_STAGE') {
-      for (const label of [body.old_stage_label,body.new_stage_label])
-        peak=Math.max(peak,stageLabels.indexOf(normal(label)));
-    } else if (category==='LEAD_CREATE') peak=Math.max(peak,stageLabels.indexOf(normal(body.stage_label)));
+    if (category!=='DEAL_UPDATE_STAGE' && category!=='LEAD_CREATE') continue;
+    const change=category==='DEAL_UPDATE_STAGE';
+    const stage=stageLabels.indexOf(normal(change?body.new_stage_label:body.stage_label));
+    // A saída de uma etapa prova a passagem, mas não a data de chegada.
+    peak=Math.max(peak,stage,change?stageLabels.indexOf(normal(body.old_stage_label)):-1);
+    if (stage>=3) {
+      const day=dateInTimeZone(new Date(date),'America/Sao_Paulo');
+      dates=mergeDates(dates,{qualifiedAt:day,scheduledAt:stage>=6?day:null});
+    }
   }
-  return peak;
+  return {peak,dates};
 }
+
+export function highestStage(deal,events) { return milestones(deal,events).peak; }
 
 async function recover(get,doctor,deals,memory) {
   let scanned=0,recovered=0;
   for (const d of deals) {
     const f=d.fields;
     if (!f?.id_do_anuncio || !f.id_da_campanha || !f.id_do_conjunto_de_anuncios || !d.contact?.id) continue;
-    const lead=memory.state.leads[memory.hash(doctor,d.contact.id)];
-    if (lead?.stage===6) continue;
+
     const key=memory.hash('deal',doctor,d.id);
     const stamp=memory.hash(d.updated_stage_at,d.updated_at,d.stage_id,d.contact.id,d.created_at);
     const prev=memory.state.checked[key];
-    if (prev?.stamp===stamp) { d.historyStage=prev.peak; continue; }
+    if (prev?.dates && prev.stamp===stamp) { d.historyStage=prev.peak; d.historyDates=prev.dates; continue; }
     if (!/^[a-f0-9-]{36}$/i.test(d.id)) throw Error('negocio');
     if (scanned++) await pause(145);
     const events=await pages(get,'v2/deals/'+d.id+'/history');
-    d.historyStage=Math.max(prev?.peak??-1, highestStage(d,events));
+    const {peak,dates}=milestones(d,events);
+    d.historyDates=mergeDates(prev?.dates,dates);
+    d.historyStage=Math.max(prev?.peak??-1,peak);
     if (d.historyStage>=3 && stageLabels.indexOf(normal(d.stage))<3) recovered++;
-    memory.state.checked[key]={stamp,peak:d.historyStage>=6?6:d.historyStage>=3?3:-1};
+    memory.state.checked[key]={stamp,dates:d.historyDates,peak:d.historyStage>=6?6:d.historyStage>=3?3:-1};
   }
   console.log(doctor,{scanned,recovered});
 }
 
 export async function collectClint(get, model, memory) {
   const origins = await pages(get, 'v1/origins');
-  const rows = [];
+  const rows = [], events = [];
   for (const [doctor, id] of Object.entries(funnels)) {
     const origin = origins.find(o => o.id === id);
     const deals = await pages(get,'v1/deals?origin_id=' + id);
     await recover(get,doctor,deals,memory);
     const data = aggregate(model,doctor,origin,deals,memory);
     rows.push(...data.rows);
+    events.push(...data.events);
     console.log(doctor, data.audit);
   }
-  return { since:start, until:model.snapshot.today, generated_at:new Date().toISOString(), rows };
+  return { since:start, until:model.snapshot.today, generated_at:new Date().toISOString(), rows, events };
 }

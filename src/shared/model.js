@@ -81,7 +81,8 @@ export function buildModel(snapshot, map) {
 
 export function viewRows(model, view) {
   if (view.kind === 'overview') return model.rows;
-  return model.rows.filter((r) => r.category === view.category && r.doctor === view.doctor);
+  const source=view.category==='whatsapp' ? model.rows.concat(model.crmOnly || []) : model.rows;
+  return source.filter((r) => r.category === view.category && r.doctor === view.doctor);
 }
 
 /**

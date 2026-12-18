@@ -102,3 +102,32 @@ test('O histórico permanece quando a janela avança e o custo segue o gasto cor
   assert.equal(crmHistory(rows,{range,campaignId:'1'},coverage,tax).scheduled,4);
   assert.equal(crmHistory(rows,{range:{empty:true}},coverage,tax).scheduled,6);
 });
+
+import {milestones} from '../src/node/clint.js';
+import {viewRows} from '../src/shared/model.js';
+test('Conversão posterior sem entrega, recuo, exclusão, repetição e datas independentes',()=>{
+ const m=model(),memory=newMemory(),d=deal('x','Em Contato');
+ const transition=(date,label,id=origin.id)=>({date,category:'DEAL_UPDATE_STAGE',body:{origin_id:id,new_stage_label:label}});
+ const {peak,dates}=milestones(d,[transition('2026-12-15T01:00Z','Consulta Agendada'),
+   transition('2026-12-11T12:00Z','Negociação'),transition('2026-12-16T15:00Z','No-Show'),
+   transition('2026-12-10T14:00Z','Consulta Realizada',funnels.taisa)]);
+ assert.deepEqual(dates,{qualifiedAt:'2026-12-11',scheduledAt:'2026-12-14'});
+ Object.assign(d,{historyStage:peak,historyDates:dates});
+ const data=aggregate(m,'ailton',origin,[d,d],memory);
+ const again=aggregate(m,'ailton',origin,[],memory);
+ assert.deepEqual(data.events,again.events);
+ assert.equal(data.events.length,2);
+ const until=dates.scheduledAt;
+ m.coveredDates.add(until).add(dates.qualifiedAt);
+ const payload={...pack(data.rows),until,events:data.events};
+ assert.ok(bindClint(m,payload));
+ assert.equal(viewRows(m,{kind:'overview'}).length,3);
+ const rows=viewRows(m,row);
+ assert.equal(crmMetrics(rows,{}).crmSpend,150);
+ assert.equal(crmMetrics(rows.filter(r=>r.date===until),{}).scheduled,1);
+ assert.equal(crmMetrics(rows.filter(r=>r.date===until),{}).qualified,0);
+ assert.equal(crmMetrics(rows.filter(r=>r.date===day),{}).scheduled,0);
+ assert.equal(crmMetrics(rows.filter(r=>r.date===day),{},true,'crmEntry').scheduled,1);
+ assert.equal(validClint({...payload,events:data.events.concat(data.events)},m),false);
+ assert.equal(validClint({...payload,events:[{...data.events[0],contact:'x'}]},m),false);
+});

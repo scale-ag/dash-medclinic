@@ -3,18 +3,18 @@
 // se o snapshot não carregar, a página mostra o erro; se for sintético, mostra uma faixa de alerta.
 // Layout no padrão visual dos dashboards da agência Scale (sidebar, topbar, funil + painel combinado).
 import { h, clear, put } from './dom.js';
-import { bindClint, crmMetrics, crmColumns, crmHistory } from './shared/clint.js?v=20261218';
+import { bindClint, crmMetrics, crmColumns, crmHistory } from './shared/clint.js?v=dual1';
 import { renderGoogle, googleSpendByDoctor } from './google.js';
 import { renderTimeChart, renderComboChart } from './charts.js';
 import { sortableTable } from './tables.js';
-import { hierarchy, adRanking } from './hierarchy.js';
+import { hierarchy, adRanking } from './hierarchy.js?v=dual1';
 import { periodPicker } from './period.js';
 import { PRESET_IDS, presetRange, dateInTimeZone, formatDateBR, formatDateTimeBR, isIsoDate, diffDays, weekdayBR } from './shared/dates.js';
 import {
   VIEWS,
   findView,
   buildModel,
-  viewRows,
+  viewRows as rawViewRows,
   mappedCampaignsFor,
   filterRows,
   filterOptions,
@@ -25,7 +25,7 @@ import {
   identifiedCampaigns,
   pendingDoctorAdsets,
   followersStatus,
-} from './shared/model.js';
+} from './shared/model.js?v=dual1';
 import { sumRows, deriveMetrics, taxFactorFromConfig, spendBRL, ratio, emptyTotals, addRowInto } from './shared/metrics.js';
 import { CATEGORY, CATEGORY_LABELS } from './shared/classify.js';
 import { fmtBRL, fmtInt, fmtPct, fmtAxisBRL, fmtMinutesAgo, fmtDec, DASH } from './shared/format.js';
@@ -43,6 +43,7 @@ const state = {
   adsetId: '',
   adId: '',
   tax: true,
+  crmBasis:'crmEvent',
   chartResult:'conversations',
   dailySort: { key: 'date', dir: 'desc' },
   pendingSort: { key: 'spend', dir: 'desc' },
@@ -422,6 +423,12 @@ function clearFilters() {
   update();
 }
 
+function viewRows(model,view) {
+  const rows=rawViewRows(model,view);
+  return view.category==='whatsapp' && state.crmBasis==='crmEntry'
+    ? rows.map(r=>r.crmEntry?{...r,crm:r.crmEntry}:r) : rows;
+}
+
 // ---------- CSV ----------
 function exportCsv(view, range) {
   const rows = filterRows(viewRows(app.model, view), filters(range));
@@ -450,7 +457,9 @@ function exportCsv(view, range) {
   if (view.category === 'whatsapp') {
     const tax = {taxEnabled:state.tax,taxFactor:app.taxFactor};
     columns.push({header:'gasto_meta_coberto_clint_brl',type:'number',value:r=>crmMetrics([r],tax).crmSpend},
-      ...crmColumns.map(([key,,header])=>({header,type:moneyKey(key)?'number':'integer',value:r=>crmMetrics([r],tax)[key]})));
+      ...[['crmEntry','entrada'],['crmEvent','conversao']].flatMap(([basis,prefix])=>
+        crmColumns.map(([key,,header])=>({header:prefix+'_'+header,type:moneyKey(key)?'number':'integer',
+          value:r=>crmMetrics([r],tax,false,basis)[key]}))));
   }
   const csv = toCsv(columns, rows);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -587,27 +596,41 @@ function funnelSteps(view, m) {
 
 const moneyKey = key => key==='cpql' || key==='cpa';
 const crmValue = (key,v) => (moneyKey(key)?fmtBRL:fmtInt)(v);
-function clintPanel(doctor, history, totals, dates) {
+function clintPanel(doctor, history, entry, events, dated, dates) {
   const src=app.clint;
   const span=(a,b)=>a===b?formatDateBR(a):formatDateBR(a)+' a '+formatDateBR(b);
   const cost=m=>fmtBRL(m.crmSpend)+(state.tax?' com imposto estimado':' sem imposto');
   const cards=(m,cls)=>h('div',{class:'clint-grid '+cls},crmColumns.map(([key,label])=>
     step({label,value:crmValue(key,m[key]),tone:moneyKey(key)?'':'hl-seg'})));
   return h('section',{class:'card clint-panel','aria-label':'Resultados da Clint'},
-    h('div',{class:'clint-head'},h('h3',null,'Clint · '+doctor.label+' · Histórico acumulado'),
-      h('span',{class:'clint-period'},span(src.since,src.until),' · ',cost(history)),
+    h('div',{class:'clint-head'},h('h3',null,'Clint · '+doctor.label),
       h('span',{class:'clint-update'},'Coleta em '+formatDateTimeBR(src.generated_at)+' · Brasília')),
-    cards(history,'clint-history'),
-    h('p',{class:'clint-period'},'O histórico mantém os resultados já registrados, mesmo após desqualificação ou exclusão. O filtro de datas altera apenas o período abaixo, os gráficos e as tabelas.'),
     dates.length ? [
-      h('div',{class:'clint-head clint-slice'},h('h3',null,'Período selecionado'),
-        h('span',{class:'clint-period'},'Por data de entrada · ',span(dates[0],dates.at(-1)),' · ',cost(totals))),
-      cards(totals,'clint-window')
+      h('p',{class:'clint-period'},span(dates[0],dates.at(-1)),' · ',cost(entry)),
+      src.events ? [
+        h('h3',null,'Por data de conversão'),
+        h('p',{class:'clint-period'},'Quem se qualificou ou agendou neste período, mesmo tendo entrado antes.'),
+        cards(events,'clint-events')
+      ] : notice('warn','Esta coleta só contém datas de entrada.'),
+      h('h3',{class:'clint-slice'},'Por data de entrada'),
+      h('p',{class:'clint-period'},'Quem entrou neste período e se qualificou ou agendou até a última coleta.'),
+      cards(entry,'clint-window'),
+      h('p',{class:'clint-period'},'Não some os blocos. O mesmo contato pode aparecer nos dois.')
     ] : null,
+    h('div',{class:'clint-head clint-slice'},h('h3',null,'Histórico acumulado'),
+      h('span',{class:'clint-period'},span(src.since,src.until),' · ',cost(history))),
+    cards(history,'clint-history'),
+    h('p',{class:'clint-period'},'O histórico independe do período selecionado e mantém resultados já registrados após desqualificação ou exclusão.'),
+    src.events && (dated.qualified<history.qualified || dated.scheduled<history.scheduled)
+      ? notice('warn','Sem data de conversão confirmada na cobertura da Meta · '+(history.qualified-dated.qualified)+' qualificações e '+(history.scheduled-dated.scheduled)+' agendamentos. Permanecem na entrada e no histórico.') : null,
+    dates.length && src.events ? h('label',{class:'clint-head clint-slice'},'Tabelas e gráficos da Clint',
+      h('select',{class:'select','aria-label':'Data dos resultados da Clint',onChange:e=>{state.crmBasis=e.target.value;render();}},
+        [['crmEvent','Por data de conversão'],['crmEntry','Por data de entrada']].map(([value,label])=>
+          h('option',{value,selected:state.crmBasis===value},label)))) : null,
     h('details',{class:'clint-info'},h('summary',null,'Como funciona a contagem acumulada da Clint'),
-      h('p',null,'Um contato por médico na data de entrada na Clint, com campanha, conjunto e anúncio de WhatsApp confirmados na Meta. Usamos também o histórico de etapas desde 07/12/2026. Uma qualificação ou um agendamento já registrado permanece mesmo após retorno de etapa ou exclusão.'),
+      h('p',null,'Um contato por médico e por marco. A conversão usa o primeiro registro de chegada à etapa ou a uma posterior, não a data da consulta. A entrada usa a primeira captação conciliada na Clint, com campanha, conjunto e anúncio de WhatsApp confirmados na Meta. Usamos também o histórico de etapas desde 07/12/2026. Uma qualificação ou um agendamento já registrado permanece mesmo após retorno de etapa ou exclusão.'),
       h('p',null,'Qualificados incluem Qualificado, Negociação, Próximos Meses e etapas de agendamento. Agendamentos incluem Consulta Agendada, Agendamento Confirmado, Consulta Realizada, No-Show e Acompanhamento. As etapas são cumulativas e incluem negócios perdidos após a qualificação.'),
-      h('p',null,'Cada bloco divide o gasto de WhatsApp pelas ocorrências da etapa no mesmo intervalo. Os filtros de campanha, conjunto e anúncio valem para os dois blocos. Os resultados do período já fazem parte do histórico. Sem resultado, o custo aparece como traço. Os dados por anúncio anteriores a 07/12/2026 ficam em branco no CSV.')));
+      h('p',null,'O custo divide o gasto de WhatsApp do intervalo pelo total do bloco. Por conversão, o gasto pode ser posterior à captação. Campanha, conjunto e anúncio filtram todos os blocos. Os resultados do período já fazem parte do histórico. Sem resultado, o custo aparece como traço. Os dados por anúncio anteriores a 07/12/2026 ficam em branco no CSV.')));
 }
 
 function renderFunnel(main, view, range) {
@@ -618,7 +641,7 @@ function renderFunnel(main, view, range) {
   put(
     main,
     secTitle(`${view.category === 'whatsapp' ? 'Funil WhatsApp' : 'Funil de seguidores'} & evolução diária · ${doctor.label}`),
-    h('p', { class: 'view-intro' }, `${doctor.specialty} · ${view.category === 'whatsapp' ? 'Conversas da Meta e resultados da Clint por data de entrada.' : 'Resultado = seguidores do Instagram vindos de campanhas EXCLUSIVAS de seguidores.'}`),
+    h('p', { class: 'view-intro' }, `${doctor.specialty} · ${view.category === 'whatsapp' ? 'Conversas da Meta e resultados da Clint por entrada e conversão.' : 'Resultado = seguidores do Instagram vindos de campanhas EXCLUSIVAS de seguidores.'}`),
   );
   const activeSets = new Set(filterRows(app.model.rows, { range }).map(row => row.adset_id));
   const pendingDoctor = pendingDoctorAdsets(app.model, view).filter(item => activeSets.has(item.adset_id));
@@ -688,7 +711,9 @@ function renderFunnel(main, view, range) {
     }
     if (app.clint) {
       const history=crmHistory(viewRows(app.model,view),filters(range),app.clint,tax);
-      main.append(clintPanel(doctor,history,crm,dates));
+      const all=filterRows(viewRows(app.model,view),filters({since:app.clint.since,until:app.clint.until}));
+      main.append(clintPanel(doctor,history,crmMetrics(rows,tax,true,'crmEntry'),
+        crmMetrics(rows,tax,true,'crmEvent'),crmMetrics(all,tax,true,'crmEvent'),dates));
     }
   }
   const leftCard = h('section', { class: 'card', 'aria-label': 'Indicadores do período' }, h('div', { class: 'funnel' }, funnelSteps(view, m)), ...notes);
@@ -1150,7 +1175,7 @@ function render() {
   clear(main);
   if (view.kind === 'overview') renderOverview(main, view, range);
   else renderFunnel(main, view, range);
-  put(main, h('p', { class: 'page-foot' }, view.category === 'whatsapp' ? 'Gastos e conversas da Meta · Qualificações e agendamentos da Clint por data de entrada · Horário de Brasília · BRL' : 'Fonte: Meta Marketing API (somente leitura). Resultado de captação = conversas iniciadas no WhatsApp — não são pacientes, agendamentos ou consultas. Datas em DD/MM/AAAA, fuso America/Sao_Paulo, valores em BRL.'));
+  put(main, h('p', { class: 'page-foot' }, view.category === 'whatsapp' ? 'Gastos e conversas da Meta · Qualificações e agendamentos da Clint por entrada e conversão · Horário de Brasília · BRL' : 'Fonte: Meta Marketing API (somente leitura). Resultado de captação = conversas iniciadas no WhatsApp — não são pacientes, agendamentos ou consultas. Datas em DD/MM/AAAA, fuso America/Sao_Paulo, valores em BRL.'));
   for (const el of document.querySelectorAll('.key[data-color]')) el.style.setProperty('--key-color', `var(${el.dataset.color})`);
   document.title = `${view.label} · MedClinic`;
 }
